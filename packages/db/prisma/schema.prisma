@@ -1,0 +1,249 @@
+// TENANT OS — Phase 1 schema (platform, identity, tenant, outlet, RBAC, devices, audit).
+//
+// Tenant isolation: every table with a tenant_id column is protected by PostgreSQL
+// Row-Level Security (see migrations/*_rls). Relations between tenant-owned tables use
+// composite foreign keys (tenant_id, id) so a row can never point at another tenant's row.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_OWNER_URL")
+}
+
+enum TenantStatus {
+  active
+  suspended
+}
+
+enum UserStatus {
+  active
+  disabled
+}
+
+enum MembershipStatus {
+  active
+  suspended
+}
+
+enum OutletStatus {
+  active
+  archived
+}
+
+enum DeviceType {
+  pos
+  kds
+}
+
+enum DeviceStatus {
+  pending
+  active
+  revoked
+}
+
+// ---------------------------------------------------------------- platform
+
+model Plan {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code        String   @unique
+  name        String
+  maxOutlets  Int      @map("max_outlets")
+  maxMembers  Int      @map("max_members")
+  maxDevices  Int      @map("max_devices")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  tenants     Tenant[]
+
+  @@map("plans")
+}
+
+// ---------------------------------------------------------------- identity (global)
+
+model User {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email           String       @unique // stored lower-cased
+  name            String
+  passwordHash    String       @map("password_hash")
+  status          UserStatus   @default(active)
+  isPlatformAdmin Boolean      @default(false) @map("is_platform_admin")
+  mfaSecretEnc    String?      @map("mfa_secret_enc") // AES-256-GCM, key from MFA_ENCRYPTION_KEY
+  mfaEnabled      Boolean      @default(false) @map("mfa_enabled")
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  memberships     Membership[]
+  sessions        Session[]
+
+  @@map("users")
+}
+
+model Session {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  tokenHash     String    @unique @map("token_hash")
+  tenantId      String?   @map("tenant_id") @db.Uuid // currently selected tenant
+  deviceId      String?   @map("device_id") @db.Uuid // set for PIN sessions on a POS/KDS device
+  outletId      String?   @map("outlet_id") @db.Uuid // set for PIN sessions
+  mfaPending    Boolean   @default(false) @map("mfa_pending")
+  ip            String?
+  userAgent     String?   @map("user_agent")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastSeenAt    DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  expiresAt     DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt     DateTime? @map("revoked_at") @db.Timestamptz(3)
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+// ---------------------------------------------------------------- tenant
+
+model Tenant {
+  id          String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug        String       @unique
+  name        String
+  status      TenantStatus @default(active)
+  planId      String       @map("plan_id") @db.Uuid
+  timezone    String       @default("Asia/Jakarta")
+  locale      String       @default("id-ID")
+  currency    String       @default("IDR")
+  brandColor  String       @default("#DC2626") @map("brand_color")
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  plan        Plan         @relation(fields: [planId], references: [id])
+  outlets     Outlet[]
+  roles       Role[]
+  memberships Membership[]
+  invitations Invitation[]
+  devices     Device[]
+
+  @@map("tenants")
+}
+
+model Outlet {
+  id          String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String             @map("tenant_id") @db.Uuid
+  code        String
+  name        String
+  address     String?
+  phone       String?
+  timezone    String             @default("Asia/Jakarta")
+  status      OutletStatus       @default(active)
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  members     MembershipOutlet[]
+  devices     Device[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@map("outlets")
+}
+
+model Role {
+  id          String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String       @map("tenant_id") @db.Uuid
+  key         String // e.g. owner, outlet_manager, custom_x
+  name        String
+  isSystem    Boolean      @default(false) @map("is_system")
+  permissions String[]
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberships Membership[]
+  invitations Invitation[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, key])
+  @@map("roles")
+}
+
+model Membership {
+  id            String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String             @map("tenant_id") @db.Uuid
+  userId        String             @map("user_id") @db.Uuid
+  roleId        String             @map("role_id") @db.Uuid
+  status        MembershipStatus   @default(active)
+  allOutlets    Boolean            @default(false) @map("all_outlets")
+  pinHash       String?            @map("pin_hash")
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenant        Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role          Role               @relation(fields: [tenantId, roleId], references: [tenantId, id])
+  outlets       MembershipOutlet[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, userId])
+  @@index([userId])
+  @@map("tenant_memberships")
+}
+
+model MembershipOutlet {
+  tenantId     String     @map("tenant_id") @db.Uuid
+  membershipId String     @map("membership_id") @db.Uuid
+  outletId     String     @map("outlet_id") @db.Uuid
+  membership   Membership @relation(fields: [tenantId, membershipId], references: [tenantId, id], onDelete: Cascade)
+  outlet       Outlet     @relation(fields: [tenantId, outletId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([membershipId, outletId])
+  @@map("membership_outlets")
+}
+
+model Invitation {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  email       String
+  roleId      String    @map("role_id") @db.Uuid
+  allOutlets  Boolean   @default(false) @map("all_outlets")
+  outletIds   String[]  @map("outlet_ids") @db.Uuid
+  tokenHash   String    @unique @map("token_hash")
+  invitedBy   String    @map("invited_by") @db.Uuid
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(3)
+  acceptedAt  DateTime? @map("accepted_at") @db.Timestamptz(3)
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  role        Role      @relation(fields: [tenantId, roleId], references: [tenantId, id])
+
+  @@map("invitations")
+}
+
+model Device {
+  id               String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String       @map("tenant_id") @db.Uuid
+  outletId         String       @map("outlet_id") @db.Uuid
+  name             String
+  type             DeviceType
+  status           DeviceStatus @default(pending)
+  activationHash   String?      @unique @map("activation_hash") // one-time code, cleared on activation
+  activationExpiry DateTime?    @map("activation_expiry") @db.Timestamptz(3)
+  tokenHash        String?      @unique @map("token_hash") // long-lived device credential
+  lastSeenAt       DateTime?    @map("last_seen_at") @db.Timestamptz(3)
+  createdBy        String       @map("created_by") @db.Uuid
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenant           Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  outlet           Outlet       @relation(fields: [tenantId, outletId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@map("devices")
+}
+
+model AuditLog {
+  id          BigInt   @id @default(autoincrement())
+  tenantId    String?  @map("tenant_id") @db.Uuid // null for platform-level actions
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  deviceId    String?  @map("device_id") @db.Uuid
+  action      String
+  entityType  String   @map("entity_type")
+  entityId    String?  @map("entity_id")
+  data        Json?
+  ip          String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("audit_logs")
+}
