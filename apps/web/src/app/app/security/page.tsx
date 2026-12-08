@@ -64,7 +64,7 @@ function MfaCard({ enabled, onChange }: { enabled: boolean; onChange: () => void
         <Button variant="danger" onClick={() => { errs.clear(); setDisableOpen(true); }}>Matikan</Button>
       ) : setup ? (
         <div className="space-y-4">
-          {qr ? <img src={qr} alt="QR code untuk aplikasi autentikator" className="h-[200px] w-[200px] rounded-lg bg-white p-2" /> : <Skeleton className="h-[200px] w-[200px]" />}
+          {qr ? <img src={qr} alt="QR code untuk aplikasi autentikator" className="h-[200px] w-[200px] rounded-md bg-white p-2" /> : <Skeleton className="h-[200px] w-[200px]" />}
           <p className="text-xs text-muted">Tidak bisa scan? Masukkan kunci ini: <code className="break-all">{setup.secret}</code></p>
           <Field label="Kode dari aplikasi" htmlFor="mfa-code" error={errs.fields.code}><Input id="mfa-code" inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} /></Field>
           <Button variant="primary" loading={enable.isPending} disabled={code.length !== 6} onClick={() => enable.mutate()}>Aktifkan</Button>

@@ -83,7 +83,7 @@ function RoleDialog({ role, mine, onClose, onSaved }: { role: Role | 'new'; mine
               </label>
             );
           })}
-          {errs.fields.permissions && <p className="text-sm text-primary-text">{errs.fields.permissions}</p>}
+          {errs.fields.permissions && <p className="text-sm text-danger-text">{errs.fields.permissions}</p>}
         </fieldset>
       </div>
     </Dialog>

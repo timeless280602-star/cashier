@@ -25,7 +25,8 @@ test('owner onboarding, staff invitation, device PIN login', async ({ browser })
   await page.getByLabel('Nama bisnis').fill(owner.business);
   await page.getByLabel('Nama outlet pertama (opsional)').fill(owner.outlet);
   await page.getByRole('button', { name: 'Buat akun bisnis' }).click();
-  await expect(page.getByRole('heading', { name: /Halo, Bima/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Ringkasan' })).toBeVisible();
+  await expect(page.getByText(/Masuk sebagai Bima/)).toBeVisible();
   await shot(page, '02-overview');
 
   await page.getByRole('link', { name: 'Outlet' }).first().click();
@@ -53,7 +54,8 @@ test('owner onboarding, staff invitation, device PIN login', async ({ browser })
   await cpage.getByLabel('Buat password').fill(cashier.password);
   await shot(cpage, '05-invite-accept');
   await cpage.getByRole('button', { name: 'Buat akun dan bergabung' }).click();
-  await expect(cpage.getByRole('heading', { name: /Halo, Rina/ })).toBeVisible();
+  await expect(cpage.getByRole('heading', { name: 'Ringkasan' })).toBeVisible();
+  await expect(cpage.getByText(/Masuk sebagai Rina/)).toBeVisible();
   // cashier has no staff/devices/audit menu
   await expect(cpage.getByRole('link', { name: 'Staf' })).toHaveCount(0);
   await cpage.getByRole('link', { name: 'Keamanan akun' }).first().click();
@@ -81,7 +83,7 @@ test('owner onboarding, staff invitation, device PIN login', async ({ browser })
   await tablet.getByRole('button', { name: /Rina Kasir/ }).click();
   for (const d of '246810') await tablet.getByRole('button', { name: d, exact: true }).click();
   await expect(tablet.getByText('Masuk sebagai')).toBeVisible();
-  await expect(tablet.getByText(cashier.name)).toBeVisible();
+  await expect(tablet.getByRole('heading', { name: cashier.name })).toBeVisible();
   await shot(tablet, '08-pos-signed-in');
 
   // owner sees the trail in the audit log
@@ -90,11 +92,11 @@ test('owner onboarding, staff invitation, device PIN login', async ({ browser })
   await expect(page.getByRole('cell', { name: 'Masuk dengan PIN' }).first()).toBeVisible();
   await shot(page, '09-audit-log');
 
-  // light mode works too
-  await page.getByRole('button', { name: 'Mode terang' }).click();
+  // dark mode works too (light porcelain is the default)
+  await page.getByRole('button', { name: 'Mode gelap' }).click();
   await page.getByRole('link', { name: 'Staf' }).first().click();
   await expect(page).toHaveURL(/\/app\/staff$/);
   await expect(page.locator('td', { hasText: cashier.email })).toBeVisible();
   await expect(page.locator('td', { hasText: cashier.email })).toContainText(cashier.name);
-  await shot(page, '10-staff-light');
+  await shot(page, '10-staff-dark');
 });
