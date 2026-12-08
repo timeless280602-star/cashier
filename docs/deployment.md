@@ -36,6 +36,11 @@ server {
 
 `COOKIE_SECURE` must stay `true` behind HTTPS. `MFA_ENCRYPTION_KEY` must never change after users enable MFA (their secrets are encrypted with it); store it with your other secrets.
 
+Phase 2 adds:
+
+- `PAYMENT_PROVIDER` (`none` by default). `none` means cash only on the POS; QRIS/card buttons stay hidden. `mock` is a signed test gateway for development and is refused when `NODE_ENV=production`. A real provider adapter is added once the provider is chosen.
+- `MEDIA_DIR` (`/data/media` in compose, on the `media` volume): menu photos. Include this volume in backups.
+
 ## Updating
 
 ```bash

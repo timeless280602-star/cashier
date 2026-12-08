@@ -82,8 +82,9 @@ test('owner onboarding, staff invitation, device PIN login', async ({ browser })
   await shot(tablet, '07-pos-staff-picker');
   await tablet.getByRole('button', { name: /Rina Kasir/ }).click();
   for (const d of '246810') await tablet.getByRole('button', { name: d, exact: true }).click();
-  await expect(tablet.getByText('Masuk sebagai')).toBeVisible();
-  await expect(tablet.getByRole('heading', { name: cashier.name })).toBeVisible();
+  // signed in: the POS workstation opens (empty menu until Phase 2 catalog is filled)
+  await expect(tablet.getByText('Belum ada menu untuk outlet ini')).toBeVisible();
+  await expect(tablet.getByTitle(cashier.name)).toBeVisible();
   await shot(tablet, '08-pos-signed-in');
 
   // owner sees the trail in the audit log
