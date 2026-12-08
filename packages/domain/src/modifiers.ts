@@ -9,6 +9,8 @@ export interface ModifierOptionDef {
   name: string;
   priceDelta: number;
   isAvailable?: boolean;
+  /** pre-selected in the POS; has no effect on price or validation */
+  isDefault?: boolean;
 }
 export interface ModifierGroupDef {
   id: string;

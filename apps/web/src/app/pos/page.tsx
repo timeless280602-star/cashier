@@ -6,18 +6,14 @@ import { api, ApiError, type Me } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, Skeleton } from '@/components/ui/misc';
+import { Workstation } from '@/components/pos/workstation';
+import type { DeviceInfo } from '@/components/pos/context';
 import { cn } from '@/lib/utils';
-
-interface DeviceInfo {
-  device: { id: string; name: string; type: 'pos' | 'kds' };
-  outlet: { id: string; name: string; code: string };
-  tenant: { name: string; brandColor: string };
-  staff: { membershipId: string; name: string; roleName: string }[];
-}
+import './pos.css';
 
 /**
- * Lock screen of a registered POS/KDS device: activation, staff picker, PIN pad.
- * The selling screen itself arrives in Phase 2; this page proves the device and PIN session flow.
+ * A registered POS/KDS device: activation, staff picker and PIN pad, then the cashier workstation
+ * (concept A "Service Atelier"). KDS devices keep the signed-in card until the KDS arrives in Phase 3.
  */
 export default function PosPage() {
   const qc = useQueryClient();
@@ -28,6 +24,12 @@ export default function PosPage() {
   if (device.isLoading) return <Shell><Skeleton className="h-64 w-full max-w-md" /></Shell>;
   if (device.error) return <Shell><Activate onDone={() => qc.invalidateQueries({ queryKey: ['pos-device'] })} reason={device.error instanceof ApiError ? device.error.message : undefined} /></Shell>;
   const d = device.data!;
+  const lock = async () => {
+    await api.post('/auth/logout');
+    qc.invalidateQueries({ queryKey: ['me'] });
+  };
+  if (signedIn && d.device.type === 'pos')
+    return <Workstation dev={d} operator={{ name: signedIn.user.name, permissions: signedIn.tenant?.permissions ?? [] }} onLock={lock} />;
   if (signedIn)
     return (
       <Shell d={d} operator={signedIn.user.name}>
@@ -47,7 +49,7 @@ export default function PosPage() {
                 </div>
               ))}
             </dl>
-            <p className="mt-5 border-l-[3px] border-copper bg-select px-4 py-3 text-sm">Layar penjualan tersedia di Phase 2. Sesi PIN, outlet, dan perangkat sudah tercatat di audit log.</p>
+            <p className="mt-5 border-l-[3px] border-copper bg-select px-4 py-3 text-sm">Layar dapur/bar (KDS) tersedia di Phase 3. Sesi PIN, outlet, dan perangkat sudah tercatat di audit log.</p>
           </div>
           <div className="flex flex-col justify-end gap-3 bg-shell p-6 text-shell-text">
             <p className="text-sm text-shell-muted">Tinggalkan perangkat dengan aman. Staf berikutnya masuk dengan PIN masing-masing.</p>
