@@ -1,0 +1,89 @@
+# TENANT OS — single-host deployment (Phase 1).
+# Built for a VPS shared with other projects: a dedicated compose project name, no host ports
+# except the web UI bound to 127.0.0.1 (put your existing reverse proxy / TLS in front of it).
+#
+#   cp .env.example .env   # fill in secrets (hex passwords: they are embedded in URLs)
+#   docker compose up -d --build
+name: tenant-os
+
+x-db-urls: &db-urls
+  DATABASE_URL: postgresql://tos_app:${TOS_APP_PASSWORD:?}@postgres:5432/${TOS_DB_NAME:-tenant_os}
+  DATABASE_SYSTEM_URL: postgresql://tos_system:${TOS_SYSTEM_PASSWORD:?}@postgres:5432/${TOS_DB_NAME:-tenant_os}
+  DATABASE_OWNER_URL: postgresql://tos_owner:${TOS_OWNER_PASSWORD:?}@postgres:5432/${TOS_DB_NAME:-tenant_os}
+
+services:
+  postgres:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      TOS_DB_NAME: ${TOS_DB_NAME:-tenant_os}
+      TOS_OWNER_PASSWORD: ${TOS_OWNER_PASSWORD:?}
+      TOS_APP_PASSWORD: ${TOS_APP_PASSWORD:?}
+      TOS_SYSTEM_PASSWORD: ${TOS_SYSTEM_PASSWORD:?}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init-roles.sh:/docker-entrypoint-initdb.d/10-init-roles.sh:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres']
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-bookworm
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes']
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      retries: 20
+
+  migrate:
+    build: { context: ., dockerfile: infra/docker/Dockerfile, target: build }
+    environment:
+      <<: *db-urls
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:?}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:?}
+      SEED_DEMO: ${SEED_DEMO:-0}
+      SEED_DEMO_PASSWORD: ${SEED_DEMO_PASSWORD:-}
+    command: ['sh', '-c', 'pnpm --filter @tenant-os/db migrate:deploy && node packages/db/dist/seed.js']
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: 'no'
+
+  api:
+    build: { context: ., dockerfile: infra/docker/Dockerfile, target: api }
+    restart: unless-stopped
+    environment:
+      <<: *db-urls
+      NODE_ENV: production
+      API_PORT: 4000
+      REDIS_URL: redis://redis:6379/0
+      WEB_ORIGIN: ${WEB_ORIGIN:?}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      TRUST_PROXY: 'true'
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?}
+      SESSION_IDLE_HOURS: ${SESSION_IDLE_HOURS:-12}
+      SESSION_ABSOLUTE_DAYS: ${SESSION_ABSOLUTE_DAYS:-14}
+      DEVICE_SESSION_HOURS: ${DEVICE_SESSION_HOURS:-16}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  web:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile
+      target: web
+      args: { API_INTERNAL_URL: 'http://api:4000' }
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:${TOS_WEB_PORT:-3100}:3000'
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  redisdata:

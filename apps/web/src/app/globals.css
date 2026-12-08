@@ -1,0 +1,76 @@
+@import 'tailwindcss';
+
+/* TENANT OS tokens (Phase 0 design system). Dark is the default; .light switches to light mode. */
+@custom-variant light (&:where(.light, .light *));
+
+:root {
+  --bg: #09090b;
+  --surface: #18181b;
+  --surface-2: #111113;
+  --border: #27272a;
+  --text: #f4f4f5;
+  --muted: #a1a1aa;
+  --primary: #dc2626;
+  --primary-text: #f87171; /* red as small text on dark needs the lighter tint for AA contrast */
+  --success: #22c55e;
+  --success-text: #4ade80;
+  --warning: #f59e0b;
+  --warning-text: #fbbf24;
+  --info: #3b82f6;
+  --info-text: #60a5fa;
+  color-scheme: dark;
+}
+.light {
+  --bg: #ffffff;
+  --surface: #f4f4f5;
+  --surface-2: #fafafa;
+  --border: #e4e4e7;
+  --text: #09090b;
+  --muted: #52525b;
+  --primary-text: #b91c1c;
+  --success-text: #15803d;
+  --warning-text: #b45309;
+  --info-text: #1d4ed8;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-border: var(--border);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-primary: var(--primary);
+  --color-primary-text: var(--primary-text);
+  --color-success: var(--success);
+  --color-success-text: var(--success-text);
+  --color-warning: var(--warning);
+  --color-warning-text: var(--warning-text);
+  --color-info: var(--info);
+  --color-info-text: var(--info-text);
+  --font-sans: var(--font-jakarta), Inter, system-ui, sans-serif;
+}
+
+html,
+body {
+  background: var(--bg);
+  color: var(--text);
+}
+body {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+* {
+  border-color: var(--border);
+}
+:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
