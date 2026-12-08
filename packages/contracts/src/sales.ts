@@ -151,3 +151,30 @@ export const orderListQuerySchema = z.object({
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
+
+// ---------------------------------------------------------------- payment gateway (per tenant)
+/** Each business (tenant) chooses its own provider and stores its own credentials. */
+export const GATEWAY_PROVIDERS = ['midtrans', 'xendit', 'mock'] as const;
+export const gatewayConfigSchema = z
+  .discriminatedUnion('provider', [
+    z.object({
+      provider: z.literal('midtrans'),
+      environment: z.enum(['sandbox', 'production']),
+      enabled: z.boolean().default(true),
+      /** omitted on update = keep the stored key */
+      credentials: z.object({ serverKey: z.string().trim().min(10).max(200) }).strict().optional(),
+    }),
+    z.object({
+      provider: z.literal('xendit'),
+      environment: z.enum(['sandbox', 'production']),
+      enabled: z.boolean().default(true),
+      credentials: z.object({ secretKey: z.string().trim().min(10).max(200), callbackToken: z.string().trim().min(10).max(200) }).strict().optional(),
+    }),
+    z.object({
+      provider: z.literal('mock'),
+      environment: z.literal('sandbox'),
+      enabled: z.boolean().default(true),
+      credentials: z.object({ secret: z.string().min(16).max(200) }).strict().optional(),
+    }),
+  ]);
+export type GatewayConfigInput = z.infer<typeof gatewayConfigSchema>;

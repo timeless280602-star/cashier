@@ -3,7 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
-import { useFormErrors } from '@/lib/hooks';
+import { can, useFormErrors, useMe } from '@/lib/hooks';
+import { PaymentGatewayCard } from '@/components/payment-gateway-card';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Select } from '@/components/ui/input';
 import { Card, ErrorState, PageHeader, Skeleton } from '@/components/ui/misc';
@@ -12,9 +13,10 @@ interface Profile { name: string; timezone: string; locale: string; brandColor: 
 
 export default function SettingsPage() {
   const qc = useQueryClient();
+  const me = useMe();
   const t = useQuery({ queryKey: ['tenant'], queryFn: () => api.get<Profile>('/tenant') });
   const errs = useFormErrors();
-  const [f, setF] = useState({ name: '', timezone: 'Asia/Jakarta', locale: 'id-ID', brandColor: '#DC2626' });
+  const [f, setF] = useState({ name: '', timezone: 'Asia/Jakarta', locale: 'id-ID', brandColor: '#943F2D' });
   useEffect(() => { if (t.data) setF({ name: t.data.name, timezone: t.data.timezone, locale: t.data.locale, brandColor: t.data.brandColor }); }, [t.data]);
   const save = useMutation({
     mutationFn: () => api.patch('/tenant', f),
@@ -50,6 +52,7 @@ export default function SettingsPage() {
           </form>
         )}
       </Card>
+      {can(me.data, 'payments.settings') && <div className="mt-6"><PaymentGatewayCard /></div>}
     </>
   );
 }

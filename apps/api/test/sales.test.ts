@@ -239,30 +239,52 @@ describe('payments', () => {
   it('QRIS: pending until a correctly signed webhook; forged webhooks are rejected; there is no manual mark-paid', async () => {
     const s = await shop();
     const o = (await order(s.pos, (await s.pos.get('/pos/menu')).body, [{ productId: s.ids.croissant, qty: 1 }])).res.body;
-    const q = await s.pos.agent.post(`/api/v1/orders/${o.id}/payments`).set('Origin', TEST_ENV.WEB_ORIGIN).set('Idempotency-Key', randomUUID()).send({ method: 'qris' });
+    const qris = () => s.pos.agent.post(`/api/v1/orders/${o.id}/payments`).set('Origin', TEST_ENV.WEB_ORIGIN).set('Idempotency-Key', randomUUID()).send({ method: 'qris' });
+    // no gateway chosen by this business yet: cash only
+    expect((await qris()).body.error.code).toBe('GATEWAY_NOT_CONFIGURED');
+    expect((await s.pos.get('/pos/menu')).body.payments.gateway).toBeNull();
+
+    const SECRET = 'tenant-own-mock-secret-123';
+    const cfg = await s.o.c.put('/payment-gateway', { provider: 'mock', environment: 'sandbox', credentials: { secret: SECRET } });
+    expect(cfg.status, JSON.stringify(cfg.body)).toBe(200);
+    expect(JSON.stringify(cfg.body)).not.toContain(SECRET); // write-only
+    expect(cfg.body).toMatchObject({ configured: true, active: true, provider: 'mock', credentialsHint: 'Secret ••••-123' });
+    const hookPath = new URL(cfg.body.webhookUrl).pathname;
+    expect(hookPath).toBe(`/api/v1/payments/webhooks/mock/${cfg.body.id}`);
+    expect((await s.pos.get('/pos/menu')).body.payments.gateway).toMatchObject({ code: 'mock', sandbox: true });
+
+    const q = await qris();
     expect(q.status, JSON.stringify(q.body)).toBe(201);
     expect(q.body.payment.status).toBe('pending');
     expect(q.body.payment.display.kind).toBe('qr');
     expect(q.body.order.paymentStatus).toBe('unpaid');
+    const paymentId = q.body.payment.id as string;
     const db = app.get(DbService);
-    const ref = (await db.system.payment.findUniqueOrThrow({ where: { id: q.body.payment.id } })).providerRef!;
 
     // cash is refused while the QR is outstanding
     expect((await payCash(s.pos, o.id, 50_000)).body.error.code).toBe('PAYMENT_PENDING');
 
-    const hook = (body: object, sig?: string) => {
+    const hook = (body: object, sig?: string, path = hookPath) => {
       const raw = JSON.stringify(body);
-      const r = request(app.getHttpServer()).post('/api/v1/payments/webhooks/mock').set('Content-Type', 'application/json');
+      const r = request(app.getHttpServer()).post(path).set('Content-Type', 'application/json');
       return (sig === undefined ? r : r.set('x-tos-signature', sig)).send(raw);
     };
-    const sign = (raw: string, secret = TEST_ENV.PAYMENT_MOCK_SECRET!) => `sha256=${createHmac('sha256', secret).update(raw).digest('hex')}`;
-    const ev = { eventId: `ev_${randomUUID()}`, providerRef: ref, status: 'succeeded', amount: o.total };
+    const sign = (raw: string, secret = SECRET) => `sha256=${createHmac('sha256', secret).update(raw).digest('hex')}`;
+    const ev = { eventId: `ev_${randomUUID()}`, reference: paymentId, status: 'succeeded', amount: o.total };
 
     expect((await hook(ev)).status).toBe(401); // unsigned
     expect((await hook(ev, sign(JSON.stringify(ev), 'wrong-secret-xxxxxxxx'))).status).toBe(401); // forged
     const tampered = { ...ev, amount: 1 };
     expect((await hook(tampered, sign(JSON.stringify(ev)))).status).toBe(401); // body changed after signing
+    expect((await hook(ev, sign(JSON.stringify(ev)), `/api/v1/payments/webhooks/mock/${randomUUID()}`)).status).toBe(404); // unknown gateway
     expect((await s.pos.get(`/orders/${o.id}`)).body.paymentStatus).toBe('unpaid');
+
+    // another business's gateway, correctly signed with its own secret, cannot pay this order
+    const x = await registerOwner(app);
+    const xcfg = (await x.c.put('/payment-gateway', { provider: 'mock', environment: 'sandbox', credentials: { secret: 'other-business-secret-1' } })).body;
+    const xev = { ...ev, eventId: `ev_${randomUUID()}` };
+    const cross = await hook(xev, sign(JSON.stringify(xev), 'other-business-secret-1'), new URL(xcfg.webhookUrl).pathname);
+    expect(cross.body.outcome).toBe('unknown_payment');
 
     const wrongAmount = { ...ev, eventId: `ev_${randomUUID()}`, amount: o.total - 1 };
     expect((await hook(wrongAmount, sign(JSON.stringify(wrongAmount)))).body.outcome).toBe('amount_mismatch');
@@ -275,8 +297,31 @@ describe('payments', () => {
     const paid = (await s.pos.get(`/orders/${o.id}`)).body;
     expect(paid).toMatchObject({ paymentStatus: 'paid', paidTotal: o.total });
     expect(paid.payments[0].status).toBe('succeeded');
-    const rows = await db.system.paymentWebhookEvent.findMany({ where: { payload: { path: ['providerRef'], equals: ref } } });
+    const rows = await db.system.paymentWebhookEvent.findMany({ where: { payload: { path: ['reference'], equals: paymentId } } });
     expect(rows.filter((r) => !r.signatureValid)).toHaveLength(3);
+  });
+
+  it('gateway settings: owner only, credentials write-only, disabling falls back to cash', async () => {
+    const s = await shop();
+    expect((await s.manager.c.get('/payment-gateway')).status).toBe(403);
+    expect((await s.cashier.c.put('/payment-gateway', { provider: 'mock', environment: 'sandbox', credentials: { secret: 'x'.repeat(20) } })).status).toBe(403);
+    expect((await s.o.c.get('/payment-gateway')).body).toMatchObject({ configured: false, mockAllowed: true });
+    // credentials are required the first time
+    expect((await s.o.c.put('/payment-gateway', { provider: 'midtrans', environment: 'sandbox' })).body.error.code).toBe('CREDENTIALS_REQUIRED');
+    const m = await s.o.c.put('/payment-gateway', { provider: 'midtrans', environment: 'sandbox', credentials: { serverKey: 'SB-Mid-server-abcdefgh1234' } });
+    expect(m.body).toMatchObject({ provider: 'midtrans', environment: 'sandbox', credentialsHint: 'Server key ••••1234', methods: ['qris'] });
+    // stored encrypted, never in clear
+    const row = await app.get(DbService).system.paymentGateway.findUniqueOrThrow({ where: { id: m.body.id } });
+    expect(row.credentialsEnc).not.toContain('abcdefgh1234');
+    // update without credentials keeps them; switching provider needs new ones
+    expect((await s.o.c.put('/payment-gateway', { provider: 'midtrans', environment: 'production' })).body.credentialsHint).toBe('Server key ••••1234');
+    expect((await s.o.c.put('/payment-gateway', { provider: 'xendit', environment: 'production' })).body.error.code).toBe('CREDENTIALS_REQUIRED');
+    // disabled → POS is cash only
+    await s.o.c.put('/payment-gateway', { provider: 'midtrans', environment: 'production', enabled: false });
+    expect((await s.pos.get('/pos/menu')).body.payments.gateway).toBeNull();
+    expect((await s.o.c.delete('/payment-gateway')).body.configured).toBe(false);
+    const audit = (await s.o.c.get('/audit-logs')).body.items.map((i: any) => i.action);
+    expect(audit).toEqual(expect.arrayContaining(['payment_gateway.created', 'payment_gateway.updated', 'payment_gateway.removed']));
   });
 });
 

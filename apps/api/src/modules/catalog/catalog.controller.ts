@@ -19,7 +19,7 @@ import { toNum } from '../../common/money';
 import { ApiZodBody, ZBody } from '../../common/zod';
 import { DbService } from '../../infra/db.service';
 import { AuditService } from '../audit/audit.service';
-import { PaymentGateway } from '../sales/payment-provider';
+import { GatewayService } from '../sales/gateway.service';
 import { MenuService } from './menu.service';
 
 const ctx = (a: TenantAuth) => ({ tenantId: a.tenant.id, userId: a.user.id });
@@ -31,7 +31,7 @@ export class CatalogController {
     private readonly db: DbService,
     private readonly audit: AuditService,
     private readonly menu: MenuService,
-    private readonly gateway: PaymentGateway,
+    private readonly gateway: GatewayService,
   ) {}
 
   // ------------------------------------------------------------ categories
@@ -303,10 +303,9 @@ export class CatalogController {
     const id = auth.device?.outletId ?? outletId;
     if (!id || !/^[0-9a-f-]{36}$/i.test(id)) throw badRequest('OUTLET_REQUIRED', 'Pilih outlet');
     if (!canAccessOutlet(auth, id)) throw forbidden('Outlet di luar akses Anda');
-    const p = this.gateway.provider;
     return this.db.tenant(ctx(auth), async (tx) => ({
       ...(await this.menu.forOutlet(tx, id)),
-      payments: { gateway: p ? { code: p.code, methods: p.methods, sandbox: p.code === 'mock' } : null },
+      payments: { gateway: this.gateway.summary(await this.gateway.forTenant(tx)) },
     }));
   }
 

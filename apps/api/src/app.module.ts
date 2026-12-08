@@ -19,7 +19,7 @@ import { CatalogController } from './modules/catalog/catalog.controller';
 import { MenuService } from './modules/catalog/menu.service';
 import { MediaController } from './modules/media/media.controller';
 import { ApprovalService } from './modules/sales/approval.service';
-import { PaymentGateway } from './modules/sales/payment-provider';
+import { GatewayController, GatewayService } from './modules/sales/gateway.service';
 import { SalesController } from './modules/sales/sales.controller';
 import { SalesService } from './modules/sales/sales.service';
 import { WebhooksController } from './modules/sales/webhooks.controller';
@@ -28,6 +28,7 @@ import { WebhooksController } from './modules/sales/webhooks.controller';
   imports: [InfraModule],
   controllers: [
     HealthController,
+    GatewayController,
     AuthController,
     TenantController,
     MembersController,
@@ -45,7 +46,7 @@ import { WebhooksController } from './modules/sales/webhooks.controller';
     MembersService,
     MenuService,
     ApprovalService,
-    PaymentGateway,
+    GatewayService,
     SalesService,
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },

@@ -68,8 +68,9 @@ services:
       SESSION_IDLE_HOURS: ${SESSION_IDLE_HOURS:-12}
       SESSION_ABSOLUTE_DAYS: ${SESSION_ABSOLUTE_DAYS:-14}
       DEVICE_SESSION_HOURS: ${DEVICE_SESSION_HOURS:-16}
-      # gateway not chosen yet: only cash is accepted until a real adapter is configured
-      PAYMENT_PROVIDER: none
+      # each business picks its own gateway (Midtrans/Xendit) in the back office; credentials are
+      # encrypted with MFA_ENCRYPTION_KEY. Webhook URLs shown to owners use PUBLIC_URL or WEB_ORIGIN.
+      PUBLIC_URL: ${PUBLIC_URL:-}
       MEDIA_DIR: /data/media
     volumes:
       - media:/data/media

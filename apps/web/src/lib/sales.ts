@@ -38,7 +38,7 @@ export interface PaymentRow {
   amount: number;
   tendered: number | null;
   change: number | null;
-  display: { kind: 'qr' | 'va' | 'redirect'; value: string } | null;
+  display: { kind: 'qr' | 'qr_image' | 'va' | 'redirect'; value: string } | null;
   expiresAt: string | null;
   paidAt: string | null;
   createdAt: string;

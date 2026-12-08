@@ -19,7 +19,7 @@ export class OriginCheckMiddleware implements NestMiddleware {
   }
 }
 
-const WEBHOOK_PATH = /^\/api\/v1\/payments\/webhooks\/[a-z0-9_-]+\/?(\?.*)?$/;
+const WEBHOOK_PATH = /^\/api\/v1\/payments\/webhooks\/[a-z0-9_-]+\/[0-9a-f-]{36}\/?(\?.*)?$/i;
 
 function safeOrigin(url: string) {
   try {

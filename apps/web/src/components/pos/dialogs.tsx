@@ -351,8 +351,12 @@ function QrisWait({ pending, onPaid, onCancel }: { pending: { order: OrderDetail
   const [img, setImg] = useState('');
   const [status, setStatus] = useState(pending.payment.status);
   useEffect(() => {
-    if (pending.payment.display?.value) QRCode.toDataURL(pending.payment.display.value, { margin: 1, width: 260 }).then(setImg);
-  }, [pending.payment.display?.value]);
+    const d = pending.payment.display;
+    if (!d?.value) return;
+    // Midtrans hands out a QR image URL; other providers give the QRIS string we render locally
+    if (d.kind === 'qr_image') setImg(d.value);
+    else QRCode.toDataURL(d.value, { margin: 1, width: 260 }).then(setImg);
+  }, [pending.payment.display]);
   useEffect(() => {
     if (status !== 'pending') return;
     const t = setInterval(async () => {

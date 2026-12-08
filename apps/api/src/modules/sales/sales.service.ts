@@ -19,7 +19,8 @@ import { DbService } from '../../infra/db.service';
 import { AuditService } from '../audit/audit.service';
 import { MenuService } from '../catalog/menu.service';
 import { ApprovalService, type Approver } from './approval.service';
-import { PaymentGateway, type WebhookEvent } from './payment-provider';
+import { GatewayService } from './gateway.service';
+import type { WebhookEvent } from './payment-provider';
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I/L
 const ORDER_INCLUDE = {
@@ -48,7 +49,7 @@ export class SalesService {
     private readonly audit: AuditService,
     private readonly menu: MenuService,
     private readonly approval: ApprovalService,
-    private readonly gateway: PaymentGateway,
+    private readonly gateway: GatewayService,
   ) {}
 
   // ================================================================ orders
@@ -387,11 +388,13 @@ export class SalesService {
   }
 
   private async payGateway(auth: TenantAuth, orderId: string, key: string, method: 'qris' | 'card' | 'ewallet' | 'va', amount: number | undefined, meta: ActorMeta) {
-    const provider = this.gateway.provider;
-    if (!provider || !provider.methods.includes(method))
-      throw conflict('GATEWAY_NOT_CONFIGURED', 'Payment gateway belum dipilih. Saat ini hanya tunai yang bisa diterima.');
     // 1) reserve a pending payment row (short transaction)
+    let provider!: NonNullable<Awaited<ReturnType<GatewayService['forTenant']>>>['provider'];
     const pending = await this.db.tenant(ctx(auth), async (tx) => {
+      const g = await this.gateway.forTenant(tx);
+      if (!g || !g.provider.methods.includes(method))
+        throw conflict('GATEWAY_NOT_CONFIGURED', 'Payment gateway belum diatur untuk bisnis ini. Saat ini hanya tunai yang bisa diterima.');
+      provider = g.provider;
       const o = await this.lockOrder(tx, auth, orderId);
       this.assertPayable(o);
       if (await tx.payment.findFirst({ where: { orderId, status: 'pending' }, select: { id: true } }))
@@ -459,9 +462,13 @@ export class SalesService {
    * Signed gateway callback. Runs without a user: the payment is found by provider reference
    * with the system role, then all changes happen in that payment's tenant under RLS.
    */
-  async applyWebhook(providerCode: string, ev: WebhookEvent): Promise<string> {
-    const p = await this.db.system.payment.findUnique({ where: { provider_providerRef: { provider: providerCode, providerRef: ev.providerRef } } });
+  async applyWebhook(gateway: { tenantId: string; provider: string }, ev: WebhookEvent): Promise<string> {
+    const providerCode = gateway.provider;
+    if (!/^[0-9a-f-]{36}$/i.test(ev.reference)) return 'unknown_payment';
+    // the reference is our payment id; it must belong to the tenant that owns this gateway
+    const p = await this.db.system.payment.findFirst({ where: { id: ev.reference, tenantId: gateway.tenantId, provider: providerCode } });
     if (!p) return 'unknown_payment';
+    if (ev.status === 'pending') return 'ignored';
     return this.db.tenant({ tenantId: p.tenantId }, async (tx) => {
       await tx.$queryRaw`SELECT id FROM orders WHERE id = ${p.orderId}::uuid FOR UPDATE`;
       const cur = await tx.payment.findUniqueOrThrow({ where: { id: p.id } });

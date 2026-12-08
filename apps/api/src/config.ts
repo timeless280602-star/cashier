@@ -16,14 +16,18 @@ const schema = z.object({
     .string()
     .regex(/^[0-9a-f]{64}$/i, 'MFA_ENCRYPTION_KEY must be 32 bytes hex (openssl rand -hex 32)'),
   DEFAULT_PLAN_CODE: z.string().default('starter'),
-  /** Payment gateway adapter. `none` until bara picks a provider; `mock` is a signed local sandbox for dev/tests. */
-  PAYMENT_PROVIDER: z.enum(['none', 'mock']).default('none'),
-  PAYMENT_MOCK_SECRET: z.string().min(16).optional(),
+  /**
+   * Each business picks its own payment gateway in the back office (Midtrans, Xendit). `mock` is a
+   * signed local sandbox that a business may only choose when this flag is on (dev/tests, never production).
+   */
+  PAYMENT_ALLOW_MOCK: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  /** Public base URL used to show webhook URLs to owners; defaults to WEB_ORIGIN (the web proxies /api). */
+  PUBLIC_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().url().optional()),
   /** Where uploaded menu photos are written (a Docker volume in compose). S3 adapter later. */
   MEDIA_DIR: z.string().default('./var/media'),
-}).refine((c) => c.PAYMENT_PROVIDER !== 'mock' || (c.PAYMENT_MOCK_SECRET && c.NODE_ENV !== 'production'), {
-  message: 'PAYMENT_PROVIDER=mock needs PAYMENT_MOCK_SECRET and is not allowed in production',
-  path: ['PAYMENT_PROVIDER'],
+}).refine((c) => !(c.PAYMENT_ALLOW_MOCK && c.NODE_ENV === 'production'), {
+  message: 'PAYMENT_ALLOW_MOCK is not allowed in production',
+  path: ['PAYMENT_ALLOW_MOCK'],
 });
 
 export type AppConfig = z.infer<typeof schema>;

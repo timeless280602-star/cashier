@@ -19,6 +19,7 @@ export const PERMISSIONS = {
   'sales.void': 'Batalkan pesanan yang belum dibayar',
   'sales.refund': 'Setujui refund',
   'sales.settings': 'Atur pajak, service, dan alur pesanan outlet',
+  'payments.settings': 'Pilih payment gateway dan simpan kredensialnya',
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -53,6 +54,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       'sales.discount',
       'sales.void',
       'sales.refund',
+      'sales.settings',
     ],
     allOutletsByDefault: false,
   },

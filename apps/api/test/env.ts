@@ -14,7 +14,6 @@ export const TEST_ENV: Record<string, string> = {
   DEFAULT_PLAN_CODE: 'starter',
   SEED_ADMIN_EMAIL: 'admin@tenantos.test',
   SEED_ADMIN_PASSWORD: 'admin-pass-12345',
-  PAYMENT_PROVIDER: 'mock',
-  PAYMENT_MOCK_SECRET: 'test-mock-gateway-secret',
+  PAYMENT_ALLOW_MOCK: 'true',
   MEDIA_DIR: '/tmp/tos-test-media',
 };
