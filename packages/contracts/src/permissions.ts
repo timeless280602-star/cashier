@@ -12,6 +12,13 @@ export const PERMISSIONS = {
   'audit.read': 'Lihat audit log',
   'pos.access': 'Masuk ke POS dengan PIN',
   'kds.access': 'Masuk ke KDS dengan PIN',
+  'catalog.manage': 'Kelola kategori, menu, varian/modifier, dan harga outlet',
+  'catalog.availability': 'Tandai menu habis atau tersedia',
+  'sales.read': 'Lihat pesanan dan pembayaran',
+  'sales.discount': 'Beri diskon manual',
+  'sales.void': 'Batalkan pesanan yang belum dibayar',
+  'sales.refund': 'Setujui refund',
+  'sales.settings': 'Atur pajak, service, dan alur pesanan outlet',
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -34,16 +41,28 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
   {
     key: 'outlet_manager',
     name: 'Outlet Manager',
-    permissions: ['member.read', 'device.manage', 'audit.read', 'pos.access', 'kds.access'],
+    permissions: [
+      'member.read',
+      'device.manage',
+      'audit.read',
+      'pos.access',
+      'kds.access',
+      'catalog.manage',
+      'catalog.availability',
+      'sales.read',
+      'sales.discount',
+      'sales.void',
+      'sales.refund',
+    ],
     allOutletsByDefault: false,
   },
-  { key: 'cashier', name: 'Cashier', permissions: ['pos.access'], allOutletsByDefault: false },
-  { key: 'barista', name: 'Barista', permissions: ['kds.access'], allOutletsByDefault: false },
-  { key: 'kitchen_staff', name: 'Kitchen Staff', permissions: ['kds.access'], allOutletsByDefault: false },
+  { key: 'cashier', name: 'Cashier', permissions: ['pos.access', 'catalog.availability'], allOutletsByDefault: false },
+  { key: 'barista', name: 'Barista', permissions: ['kds.access', 'catalog.availability'], allOutletsByDefault: false },
+  { key: 'kitchen_staff', name: 'Kitchen Staff', permissions: ['kds.access', 'catalog.availability'], allOutletsByDefault: false },
   { key: 'waiter', name: 'Waiter', permissions: ['pos.access'], allOutletsByDefault: false },
   { key: 'inventory_staff', name: 'Inventory Staff', permissions: [], allOutletsByDefault: false },
-  { key: 'finance_staff', name: 'Finance Staff', permissions: [], allOutletsByDefault: true },
-  { key: 'auditor', name: 'Auditor', permissions: ['member.read', 'audit.read'], allOutletsByDefault: true },
+  { key: 'finance_staff', name: 'Finance Staff', permissions: ['sales.read'], allOutletsByDefault: true },
+  { key: 'auditor', name: 'Auditor', permissions: ['member.read', 'audit.read', 'sales.read'], allOutletsByDefault: true },
 ];
 
 /** True when `granted` contains every permission in `requested` (used to block privilege escalation). */

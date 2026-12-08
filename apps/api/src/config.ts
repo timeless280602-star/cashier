@@ -16,6 +16,14 @@ const schema = z.object({
     .string()
     .regex(/^[0-9a-f]{64}$/i, 'MFA_ENCRYPTION_KEY must be 32 bytes hex (openssl rand -hex 32)'),
   DEFAULT_PLAN_CODE: z.string().default('starter'),
+  /** Payment gateway adapter. `none` until bara picks a provider; `mock` is a signed local sandbox for dev/tests. */
+  PAYMENT_PROVIDER: z.enum(['none', 'mock']).default('none'),
+  PAYMENT_MOCK_SECRET: z.string().min(16).optional(),
+  /** Where uploaded menu photos are written (a Docker volume in compose). S3 adapter later. */
+  MEDIA_DIR: z.string().default('./var/media'),
+}).refine((c) => c.PAYMENT_PROVIDER !== 'mock' || (c.PAYMENT_MOCK_SECRET && c.NODE_ENV !== 'production'), {
+  message: 'PAYMENT_PROVIDER=mock needs PAYMENT_MOCK_SECRET and is not allowed in production',
+  path: ['PAYMENT_PROVIDER'],
 });
 
 export type AppConfig = z.infer<typeof schema>;

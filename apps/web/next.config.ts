@@ -11,7 +11,7 @@ const config: NextConfig = {
   outputFileTracingRoot: path.join(__dirname, '../../'),
   reactStrictMode: true,
   poweredByHeader: false,
-  transpilePackages: ['@tenant-os/contracts'],
+  transpilePackages: ['@tenant-os/contracts', '@tenant-os/domain'],
   async rewrites() {
     return [{ source: '/api/:path*', destination: `${API}/api/:path*` }];
   },

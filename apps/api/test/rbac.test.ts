@@ -56,7 +56,7 @@ describe('privilege escalation', () => {
     owner = await registerOwner(app);
     outlet = owner.me.tenant.outlets[0].id;
     // A custom role that may manage staff but not devices, roles, or settings.
-    const r = await owner.c.post('/roles', { name: 'Supervisor', permissions: ['member.read', 'member.manage', 'pos.access'] });
+    const r = await owner.c.post('/roles', { name: 'Supervisor', permissions: ['member.read', 'member.manage', 'pos.access', 'catalog.availability'] });
     expect(r.status).toBe(201);
     const email = `sup${Date.now()}@test.dev`;
     const inv = await owner.c.post('/invitations', { email, roleId: r.body.id, outletIds: [outlet] });

@@ -16,7 +16,15 @@ import { sha256 } from './crypto';
 
 export const SESSION_COOKIE = 'tos_session';
 /** A PIN session on a shared device can never do more than this, whatever the role allows. */
-export const DEVICE_PERMISSIONS = ['pos.access', 'kds.access'];
+export const DEVICE_PERMISSIONS = [
+  'pos.access',
+  'kds.access',
+  'catalog.availability',
+  // a manager signed in on the device may authorise these directly; a cashier needs a manager PIN
+  'sales.discount',
+  'sales.void',
+  'sales.refund',
+];
 const TOUCH_EVERY_MS = 5 * 60_000;
 
 @Injectable()

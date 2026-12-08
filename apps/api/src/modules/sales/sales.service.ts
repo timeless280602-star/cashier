@@ -1,0 +1,679 @@
+import { randomInt } from 'node:crypto';
+import { HttpStatus, Injectable } from '@nestjs/common';
+import type { OrderCreateInput } from '@tenant-os/contracts';
+import { Prisma, type Tx } from '@tenant-os/db';
+import {
+  canAdvanceFulfillment,
+  derivePaymentStatus,
+  priceOrder,
+  PricingError,
+  problemMessage,
+  resolveSelection,
+  settleCash,
+  type FulfillmentStatus,
+} from '@tenant-os/domain';
+import type { TenantAuth } from '../../common/auth-context';
+import { AppError, badRequest, conflict, forbidden, notFound } from '../../common/errors';
+import { toNum } from '../../common/money';
+import { DbService } from '../../infra/db.service';
+import { AuditService } from '../audit/audit.service';
+import { MenuService } from '../catalog/menu.service';
+import { ApprovalService, type Approver } from './approval.service';
+import { PaymentGateway, type WebhookEvent } from './payment-provider';
+
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I/L
+const ORDER_INCLUDE = {
+  items: { orderBy: { position: 'asc' as const } },
+  payments: { orderBy: { createdAt: 'asc' as const } },
+  refunds: { orderBy: { createdAt: 'asc' as const } },
+  outlet: { select: { id: true, name: true, code: true, address: true, phone: true } },
+};
+type OrderFull = Prisma.OrderGetPayload<{ include: typeof ORDER_INCLUDE }>;
+
+const ctx = (a: TenantAuth) => ({ tenantId: a.tenant.id, userId: a.user.id });
+export const isUniqueViolation = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
+
+export function businessDate(timezone: string, at = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
+}
+
+export interface ActorMeta {
+  ip?: string;
+}
+
+@Injectable()
+export class SalesService {
+  constructor(
+    private readonly db: DbService,
+    private readonly audit: AuditService,
+    private readonly menu: MenuService,
+    private readonly approval: ApprovalService,
+    private readonly gateway: PaymentGateway,
+  ) {}
+
+  // ================================================================ orders
+
+  async createOrder(auth: TenantAuth, input: OrderCreateInput, meta: ActorMeta) {
+    const outletId = auth.device?.outletId ?? input.outletId;
+    if (!outletId) throw badRequest('OUTLET_REQUIRED', 'Pilih outlet');
+    if (auth.device && input.outletId && input.outletId !== auth.device.outletId) throw forbidden('Perangkat ini terkunci ke outlet lain');
+    const scope = auth.device ? [auth.device.outletId] : auth.tenant.allOutlets ? null : auth.tenant.outletIds;
+    if (scope && !scope.includes(outletId)) throw forbidden('Outlet di luar akses Anda');
+
+    try {
+      return await this.db.tenant(ctx(auth), async (tx) => {
+        const existing = await tx.order.findUnique({ where: { tenantId_clientRef: { tenantId: auth.tenant.id, clientRef: input.clientRef } }, include: ORDER_INCLUDE });
+        if (existing) return this.replayOrder(existing, outletId);
+
+        const outlet = await tx.outlet.findUnique({ where: { id: outletId } });
+        if (!outlet || outlet.status !== 'active') throw badRequest('INVALID_OUTLET', 'Outlet tidak aktif');
+        const settings = await this.menu.settings(tx, outletId);
+        const products = new Map((await this.menu.products(tx, outletId, [...new Set(input.lines.map((l) => l.productId))])).map((p) => [p.id, p]));
+
+        const lines = input.lines.map((l, i) => {
+          const p = products.get(l.productId);
+          if (!p) throw badRequest('PRODUCT_NOT_SOLD_HERE', 'Menu tidak dijual di outlet ini', { lineIndex: i });
+          if (!p.isAvailable) throw conflict('PRODUCT_SOLD_OUT', `${p.name} sedang habis`);
+          const sel = resolveSelection(p.price, p.groups, l.optionIds);
+          if (sel.problems.length)
+            throw badRequest('INVALID_MODIFIERS', `${p.name}: ${problemMessage(sel.problems[0]!)}`, { lineIndex: i, problems: sel.problems });
+          return { p, l, sel };
+        });
+
+        const hasDiscount = !!input.discount || input.lines.some((l) => l.discount);
+        const discountApprovedBy = hasDiscount ? await this.approval.require(tx, auth, 'sales.discount', outletId, input.approver) : null;
+
+        let priced;
+        try {
+          priced = priceOrder(
+            { type: input.type, discount: input.discount, lines: lines.map(({ l, sel }) => ({ unitPrice: sel.unitPrice, qty: l.qty, discount: l.discount })) },
+            settings,
+          );
+        } catch (e) {
+          if (e instanceof PricingError) throw badRequest(e.code, e.message, { lineIndex: e.lineIndex });
+          throw e;
+        }
+        if (priced.total !== input.expectedTotal)
+          throw new AppError(HttpStatus.CONFLICT, 'TOTAL_MISMATCH', 'Total di kasir berbeda dengan server. Muat ulang menu lalu coba lagi.', {
+            serverTotal: priced.total,
+            posTotal: input.expectedTotal,
+          });
+
+        const bdate = businessDate(outlet.timezone);
+        const [{ last_no }] = await tx.$queryRaw<{ last_no: number }[]>`
+          INSERT INTO order_counters (tenant_id, outlet_id, business_date, last_no)
+          VALUES (${auth.tenant.id}::uuid, ${outletId}::uuid, ${bdate}::date, 1)
+          ON CONFLICT (outlet_id, business_date) DO UPDATE SET last_no = order_counters.last_no + 1
+          RETURNING last_no`;
+        const code = await this.newCode(tx, outletId);
+        const now = new Date();
+
+        const order = await tx.order.create({
+          data: {
+            tenantId: auth.tenant.id,
+            outletId,
+            deviceId: auth.device?.id ?? null,
+            channel: 'pos',
+            clientRef: input.clientRef,
+            businessDate: new Date(`${bdate}T00:00:00Z`),
+            number: last_no!,
+            code,
+            type: input.type,
+            tableLabel: input.type === 'dine_in' ? (input.tableLabel ?? null) : null,
+            customerName: input.customerName ?? null,
+            note: input.note ?? null,
+            sentToKitchenAt: settings.kitchenTrigger === 'on_create' ? now : null,
+            gross: BigInt(priced.gross),
+            itemDiscount: BigInt(priced.itemDiscount),
+            subtotal: BigInt(priced.subtotal),
+            orderDiscountType: input.discount?.type ?? null,
+            orderDiscountValue: input.discount ? BigInt(input.discount.value) : null,
+            orderDiscount: BigInt(priced.orderDiscount),
+            net: BigInt(priced.net),
+            service: BigInt(priced.service),
+            tax: BigInt(priced.tax),
+            total: BigInt(priced.total),
+            pricing: { ...priced.applied, kitchenTrigger: settings.kitchenTrigger, receiptHeader: settings.receiptHeader, receiptFooter: settings.receiptFooter },
+            discountApprovedBy,
+            createdBy: auth.user.id,
+            items: {
+              create: lines.map(({ p, l, sel }, i) => {
+                const pl = priced.lines[i]!;
+                return {
+                  // tenant_id comes from the order through the composite (tenant_id, order_id) key
+                  productId: p.id,
+                  position: i,
+                  name: p.name,
+                  sku: p.sku,
+                  basePrice: BigInt(p.price),
+                  unitPrice: BigInt(sel.unitPrice),
+                  qty: l.qty,
+                  modifiers: sel.modifiers as unknown as Prisma.InputJsonValue,
+                  note: l.note ?? null,
+                  discountType: l.discount?.type ?? null,
+                  discountValue: l.discount ? BigInt(l.discount.value) : null,
+                  gross: BigInt(pl.gross),
+                  itemDiscount: BigInt(pl.itemDiscount),
+                  orderDiscount: BigInt(pl.orderDiscount),
+                  net: BigInt(pl.net),
+                  service: BigInt(pl.service),
+                  tax: BigInt(pl.tax),
+                  total: BigInt(pl.total),
+                };
+              }),
+            },
+          },
+          include: ORDER_INCLUDE,
+        });
+        await this.audit.log(tx, {
+          tenantId: auth.tenant.id,
+          actorUserId: auth.user.id,
+          deviceId: auth.device?.id,
+          action: 'order.created',
+          entityType: 'order',
+          entityId: order.id,
+          data: {
+            number: order.number,
+            code,
+            total: priced.total,
+            ...(discountApprovedBy ? { discount: { item: priced.itemDiscount, order: priced.orderDiscount, approvedBy: discountApprovedBy } } : {}),
+          },
+          ip: meta.ip,
+        });
+        await this.outbox(tx, auth.tenant.id, 'order.created', order.id, { outletId, total: priced.total });
+        return this.orderOut(order);
+      });
+    } catch (e) {
+      // Two identical submits raced: the loser returns the winner's order.
+      if (isUniqueViolation(e)) {
+        const o = await this.db.tenant(ctx(auth), (tx) =>
+          tx.order.findUnique({ where: { tenantId_clientRef: { tenantId: auth.tenant.id, clientRef: input.clientRef } }, include: ORDER_INCLUDE }),
+        );
+        if (o) return this.replayOrder(o, outletId);
+      }
+      throw e;
+    }
+  }
+
+  private replayOrder(o: OrderFull, outletId: string) {
+    if (o.outletId !== outletId) throw conflict('CLIENT_REF_REUSED', 'Referensi pesanan sudah dipakai di outlet lain');
+    return { ...this.orderOut(o), replayed: true };
+  }
+
+  private async newCode(tx: Tx, outletId: string): Promise<string> {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      let c = '';
+      for (let i = 0; i < 6; i++) c += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
+      if (!(await tx.order.findFirst({ where: { outletId, code: c }, select: { id: true } }))) return c;
+    }
+    throw new Error('could not allocate an order code');
+  }
+
+  async getOrder(auth: TenantAuth, id: string) {
+    return this.db.tenant(ctx(auth), async (tx) => this.orderOut(await this.loadScoped(tx, auth, id)));
+  }
+
+  async listOrders(
+    auth: TenantAuth,
+    q: { page: number; pageSize: number; outletId?: string; q?: string; paymentStatus?: string; fulfillmentStatus?: string; from?: string; to?: string },
+    opts: { todayOnly?: boolean } = {},
+  ) {
+    const scope = auth.device ? [auth.device.outletId] : auth.tenant.allOutlets ? null : auth.tenant.outletIds;
+    if (q.outletId && scope && !scope.includes(q.outletId)) throw forbidden('Outlet di luar akses Anda');
+    return this.db.tenant(ctx(auth), async (tx) => {
+      const outletFilter = q.outletId ? { outletId: q.outletId } : scope ? { outletId: { in: scope } } : {};
+      let dateFilter = {};
+      if (opts.todayOnly) {
+        const outlet = auth.device ? await tx.outlet.findUnique({ where: { id: auth.device.outletId } }) : null;
+        const d = businessDate(outlet?.timezone ?? 'Asia/Jakarta');
+        dateFilter = { businessDate: new Date(`${d}T00:00:00Z`) };
+      } else if (q.from || q.to) {
+        dateFilter = { businessDate: { ...(q.from ? { gte: new Date(`${q.from}T00:00:00Z`) } : {}), ...(q.to ? { lte: new Date(`${q.to}T00:00:00Z`) } : {}) } };
+      }
+      const term = q.q?.trim().replace(/^#/, '');
+      const search = term
+        ? /^\d{1,6}$/.test(term)
+          ? { OR: [{ number: Number(term) }, { code: term.toUpperCase() }] }
+          : { OR: [{ code: term.toUpperCase() }, { customerName: { contains: term, mode: 'insensitive' as const } }] }
+        : {};
+      const where = {
+        ...outletFilter,
+        ...dateFilter,
+        ...search,
+        ...(q.paymentStatus ? { paymentStatus: q.paymentStatus as any } : {}),
+        ...(q.fulfillmentStatus ? { fulfillmentStatus: q.fulfillmentStatus as any } : {}),
+      };
+      const [total, rows] = await Promise.all([
+        tx.order.count({ where }),
+        tx.order.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+          skip: (q.page - 1) * q.pageSize,
+          take: q.pageSize,
+          include: { outlet: { select: { id: true, name: true, code: true } }, items: { orderBy: { position: 'asc' }, select: { name: true, qty: true } } },
+        }),
+      ]);
+      return {
+        total,
+        page: q.page,
+        pageSize: q.pageSize,
+        items: rows.map((o) => ({
+          id: o.id,
+          number: o.number,
+          code: o.code,
+          outlet: o.outlet,
+          type: o.type,
+          tableLabel: o.tableLabel,
+          customerName: o.customerName,
+          paymentStatus: o.paymentStatus,
+          fulfillmentStatus: o.fulfillmentStatus,
+          sentToKitchenAt: o.sentToKitchenAt,
+          total: toNum(o.total),
+          paidTotal: toNum(o.paidTotal),
+          refundedTotal: toNum(o.refundedTotal),
+          itemSummary: o.items.map((i) => `${i.qty}× ${i.name}`).join(', '),
+          createdAt: o.createdAt,
+        })),
+      };
+    });
+  }
+
+  async voidOrder(auth: TenantAuth, id: string, reason: string, approver: Approver | undefined, meta: ActorMeta) {
+    return this.db.tenant(ctx(auth), async (tx) => {
+      const o = await this.lockOrder(tx, auth, id);
+      if (o.fulfillmentStatus === 'cancelled') return this.orderOut(await this.reload(tx, id));
+      if (o.paidTotal > 0n) throw conflict('ORDER_HAS_PAYMENTS', 'Pesanan sudah dibayar. Gunakan refund, bukan batal.');
+      const approvedBy = await this.approval.require(tx, auth, 'sales.void', o.outletId, approver);
+      await tx.payment.updateMany({ where: { orderId: id, status: 'pending' }, data: { status: 'expired' } });
+      await tx.order.update({ where: { id }, data: { fulfillmentStatus: 'cancelled', cancelledAt: new Date(), cancelReason: reason, cancelledBy: approvedBy } });
+      await this.audit.log(tx, {
+        tenantId: auth.tenant.id,
+        actorUserId: auth.user.id,
+        deviceId: auth.device?.id,
+        action: 'order.voided',
+        entityType: 'order',
+        entityId: id,
+        data: { reason, approvedBy, total: toNum(o.total) },
+        ip: meta.ip,
+      });
+      await this.outbox(tx, auth.tenant.id, 'order.cancelled', id, { reason });
+      return this.orderOut(await this.reload(tx, id));
+    });
+  }
+
+  async advanceFulfillment(auth: TenantAuth, id: string, to: FulfillmentStatus, meta: ActorMeta) {
+    return this.db.tenant(ctx(auth), async (tx) => {
+      const o = await this.lockOrder(tx, auth, id);
+      if (o.fulfillmentStatus === to) return this.orderOut(await this.reload(tx, id));
+      if (!canAdvanceFulfillment(o.fulfillmentStatus, to)) throw conflict('INVALID_TRANSITION', 'Status pesanan tidak bisa diubah ke tahap itu');
+      if (!o.sentToKitchenAt) throw conflict('NOT_SENT_TO_KITCHEN', 'Pesanan masuk antrean dapur setelah lunas');
+      await tx.order.update({ where: { id }, data: { fulfillmentStatus: to } });
+      await this.audit.log(tx, { tenantId: auth.tenant.id, actorUserId: auth.user.id, deviceId: auth.device?.id, action: `order.${to}`, entityType: 'order', entityId: id, ip: meta.ip });
+      await this.outbox(tx, auth.tenant.id, 'order.fulfillment_changed', id, { from: o.fulfillmentStatus, to });
+      return this.orderOut(await this.reload(tx, id));
+    });
+  }
+
+  // ================================================================ payments
+
+  /**
+   * Cash or gateway payment. The Idempotency-Key makes a retried request (double tap, timeout,
+   * offline replay) return the first result instead of taking money twice.
+   */
+  async pay(auth: TenantAuth, orderId: string, key: string, body: { method: 'cash' | 'qris' | 'card' | 'ewallet' | 'va'; amount?: number }, meta: ActorMeta) {
+    const replay = async () => {
+      const p = await this.db.tenant(ctx(auth), (tx) => tx.payment.findUnique({ where: { tenantId_idempotencyKey: { tenantId: auth.tenant.id, idempotencyKey: key } } }));
+      if (!p) return null;
+      if (p.orderId !== orderId) throw conflict('IDEMPOTENCY_KEY_REUSED', 'Kunci idempoten sudah dipakai untuk pesanan lain');
+      return this.getOrder(auth, orderId).then((order) => ({ payment: this.paymentOut(p), order, replayed: true }));
+    };
+    const first = await replay();
+    if (first) return first;
+
+    try {
+      if (body.method === 'cash') return await this.payCash(auth, orderId, key, body.amount!, meta);
+      return await this.payGateway(auth, orderId, key, body.method, body.amount, meta);
+    } catch (e) {
+      if (isUniqueViolation(e)) {
+        const again = await replay();
+        if (again) return again;
+      }
+      throw e;
+    }
+  }
+
+  private async payCash(auth: TenantAuth, orderId: string, key: string, tendered: number, meta: ActorMeta) {
+    return this.db.tenant(ctx(auth), async (tx) => {
+      const o = await this.lockOrder(tx, auth, orderId);
+      // a concurrent request with the same key may have committed while we waited for the lock
+      const dup = await tx.payment.findUnique({ where: { tenantId_idempotencyKey: { tenantId: auth.tenant.id, idempotencyKey: key } } });
+      if (dup) {
+        if (dup.orderId !== orderId) throw conflict('IDEMPOTENCY_KEY_REUSED', 'Kunci idempoten sudah dipakai untuk pesanan lain');
+        return { payment: this.paymentOut(dup), order: this.orderOut(await this.reload(tx, orderId)), replayed: true };
+      }
+      this.assertPayable(o);
+      if (await tx.payment.findFirst({ where: { orderId, status: 'pending' }, select: { id: true } }))
+        throw conflict('PAYMENT_PENDING', 'Ada pembayaran QRIS/kartu yang masih menunggu. Batalkan dulu sebelum menerima tunai.');
+      const due = toNum(o.total) - toNum(o.paidTotal);
+      const { applied, change } = settleCash(due, tendered);
+      const p = await tx.payment.create({
+        data: {
+          tenantId: auth.tenant.id,
+          orderId,
+          idempotencyKey: key,
+          method: 'cash',
+          status: 'succeeded',
+          amount: BigInt(applied),
+          tendered: BigInt(tendered),
+          change: BigInt(change),
+          receivedBy: auth.user.id,
+          deviceId: auth.device?.id ?? null,
+          paidAt: new Date(),
+        },
+      });
+      await this.applyPayment(tx, o, applied);
+      await this.audit.log(tx, {
+        tenantId: auth.tenant.id,
+        actorUserId: auth.user.id,
+        deviceId: auth.device?.id,
+        action: 'payment.cash_received',
+        entityType: 'order',
+        entityId: orderId,
+        data: { paymentId: p.id, amount: applied, tendered, change },
+        ip: meta.ip,
+      });
+      return { payment: this.paymentOut(p), order: this.orderOut(await this.reload(tx, orderId)) };
+    });
+  }
+
+  private async payGateway(auth: TenantAuth, orderId: string, key: string, method: 'qris' | 'card' | 'ewallet' | 'va', amount: number | undefined, meta: ActorMeta) {
+    const provider = this.gateway.provider;
+    if (!provider || !provider.methods.includes(method))
+      throw conflict('GATEWAY_NOT_CONFIGURED', 'Payment gateway belum dipilih. Saat ini hanya tunai yang bisa diterima.');
+    // 1) reserve a pending payment row (short transaction)
+    const pending = await this.db.tenant(ctx(auth), async (tx) => {
+      const o = await this.lockOrder(tx, auth, orderId);
+      this.assertPayable(o);
+      if (await tx.payment.findFirst({ where: { orderId, status: 'pending' }, select: { id: true } }))
+        throw conflict('PAYMENT_PENDING', 'Masih ada pembayaran yang menunggu konfirmasi');
+      const due = toNum(o.total) - toNum(o.paidTotal);
+      const charge = amount ?? due;
+      if (charge > due) throw badRequest('AMOUNT_EXCEEDS_DUE', 'Nominal melebihi sisa tagihan');
+      const p = await tx.payment.create({
+        data: { tenantId: auth.tenant.id, orderId, idempotencyKey: key, method, provider: provider.code, status: 'pending', amount: BigInt(charge), receivedBy: auth.user.id, deviceId: auth.device?.id ?? null },
+      });
+      return { p, code: o.code };
+    });
+    // 2) ask the provider outside any DB transaction
+    let c;
+    try {
+      c = await provider.createCharge({ paymentId: pending.p.id, orderCode: pending.code, amount: toNum(pending.p.amount), method });
+    } catch (e) {
+      await this.db.tenant(ctx(auth), (tx) => tx.payment.update({ where: { id: pending.p.id }, data: { status: 'failed' } }));
+      throw new AppError(HttpStatus.BAD_GATEWAY, 'GATEWAY_ERROR', 'Gateway pembayaran tidak merespons. Coba lagi atau terima tunai.');
+    }
+    // 3) store the provider reference
+    return this.db.tenant(ctx(auth), async (tx) => {
+      const p = await tx.payment.update({
+        where: { id: pending.p.id },
+        data: { providerRef: c.providerRef, providerData: { display: c.display, expiresAt: c.expiresAt } },
+      });
+      await this.audit.log(tx, {
+        tenantId: auth.tenant.id,
+        actorUserId: auth.user.id,
+        deviceId: auth.device?.id,
+        action: 'payment.gateway_requested',
+        entityType: 'order',
+        entityId: orderId,
+        data: { paymentId: p.id, method, amount: toNum(p.amount), provider: provider.code },
+        ip: meta.ip,
+      });
+      return { payment: this.paymentOut(p), order: this.orderOut(await this.reload(tx, orderId)) };
+    });
+  }
+
+  async getPayment(auth: TenantAuth, id: string) {
+    return this.db.tenant(ctx(auth), async (tx) => {
+      const p = await tx.payment.findUnique({ where: { id } });
+      if (!p) throw notFound('Pembayaran');
+      await this.loadScoped(tx, auth, p.orderId); // outlet scope check
+      return this.paymentOut(p);
+    });
+  }
+
+  /** Stop waiting for a gateway payment at the till. A late "paid" webhook for it is flagged for review, not applied. */
+  async cancelPendingPayment(auth: TenantAuth, id: string, meta: ActorMeta) {
+    return this.db.tenant(ctx(auth), async (tx) => {
+      const p = await tx.payment.findUnique({ where: { id } });
+      if (!p) throw notFound('Pembayaran');
+      await this.lockOrder(tx, auth, p.orderId);
+      const cur = await tx.payment.findUniqueOrThrow({ where: { id } });
+      if (cur.status !== 'pending') return this.paymentOut(cur);
+      const upd = await tx.payment.update({ where: { id }, data: { status: 'expired' } });
+      await this.audit.log(tx, { tenantId: auth.tenant.id, actorUserId: auth.user.id, deviceId: auth.device?.id, action: 'payment.cancelled', entityType: 'order', entityId: p.orderId, data: { paymentId: id }, ip: meta.ip });
+      return this.paymentOut(upd);
+    });
+  }
+
+  /**
+   * Signed gateway callback. Runs without a user: the payment is found by provider reference
+   * with the system role, then all changes happen in that payment's tenant under RLS.
+   */
+  async applyWebhook(providerCode: string, ev: WebhookEvent): Promise<string> {
+    const p = await this.db.system.payment.findUnique({ where: { provider_providerRef: { provider: providerCode, providerRef: ev.providerRef } } });
+    if (!p) return 'unknown_payment';
+    return this.db.tenant({ tenantId: p.tenantId }, async (tx) => {
+      await tx.$queryRaw`SELECT id FROM orders WHERE id = ${p.orderId}::uuid FOR UPDATE`;
+      const cur = await tx.payment.findUniqueOrThrow({ where: { id: p.id } });
+      const o = await tx.order.findUniqueOrThrow({ where: { id: p.orderId } });
+      if (cur.status !== 'pending') {
+        if (cur.status === 'succeeded' && ev.status === 'succeeded') return 'already_applied';
+        await this.audit.log(tx, { tenantId: p.tenantId, action: 'payment.late_event', entityType: 'order', entityId: p.orderId, data: { paymentId: p.id, current: cur.status, event: ev.status } });
+        return 'needs_review';
+      }
+      if (ev.status !== 'succeeded') {
+        await tx.payment.update({ where: { id: p.id }, data: { status: ev.status === 'expired' ? 'expired' : 'failed' } });
+        if (o.paidTotal === 0n) await tx.order.update({ where: { id: o.id }, data: { paymentStatus: 'failed' } });
+        await this.audit.log(tx, { tenantId: p.tenantId, action: `payment.${ev.status}`, entityType: 'order', entityId: p.orderId, data: { paymentId: p.id } });
+        return ev.status;
+      }
+      if (BigInt(ev.amount) !== cur.amount) {
+        await this.audit.log(tx, { tenantId: p.tenantId, action: 'payment.amount_mismatch', entityType: 'order', entityId: p.orderId, data: { paymentId: p.id, expected: toNum(cur.amount), got: ev.amount } });
+        return 'amount_mismatch';
+      }
+      if (o.fulfillmentStatus === 'cancelled' || toNum(o.paidTotal) + ev.amount > toNum(o.total)) {
+        await tx.payment.update({ where: { id: p.id }, data: { status: 'succeeded', paidAt: new Date() } });
+        await this.audit.log(tx, { tenantId: p.tenantId, action: 'payment.overpaid_needs_review', entityType: 'order', entityId: p.orderId, data: { paymentId: p.id, amount: ev.amount } });
+        return 'needs_review';
+      }
+      await tx.payment.update({ where: { id: p.id }, data: { status: 'succeeded', paidAt: new Date() } });
+      await this.applyPayment(tx, o, ev.amount);
+      await this.audit.log(tx, { tenantId: p.tenantId, action: 'payment.gateway_succeeded', entityType: 'order', entityId: p.orderId, data: { paymentId: p.id, amount: ev.amount, provider: providerCode } });
+      return 'applied';
+    });
+  }
+
+  // ================================================================ refunds
+
+  async refund(auth: TenantAuth, orderId: string, key: string, body: { amount: number; reason: string; approver?: Approver }, meta: ActorMeta) {
+    const replay = () =>
+      this.db.tenant(ctx(auth), (tx) => tx.refund.findFirst({ where: { idempotencyKey: { startsWith: `${key}:` } }, select: { orderId: true } }));
+    const prior = await replay();
+    if (prior) {
+      if (prior.orderId !== orderId) throw conflict('IDEMPOTENCY_KEY_REUSED', 'Kunci idempoten sudah dipakai untuk pesanan lain');
+      return { order: await this.getOrder(auth, orderId), replayed: true };
+    }
+    try {
+      return await this.db.tenant(ctx(auth), async (tx) => {
+        const o = await this.lockOrder(tx, auth, orderId);
+        const refundable = toNum(o.paidTotal) - toNum(o.refundedTotal);
+        if (refundable <= 0) throw conflict('NOTHING_TO_REFUND', 'Tidak ada pembayaran yang bisa direfund');
+        if (body.amount > refundable) throw badRequest('REFUND_TOO_LARGE', `Maksimal refund ${refundable}`, { refundable });
+        const approvedBy = await this.approval.require(tx, auth, 'sales.refund', o.outletId, body.approver);
+
+        // Take the refund from succeeded payments, newest first. Gateway refunds need the provider's
+        // refund API, which arrives with the chosen gateway; until then only cash can be refunded.
+        const payments = await tx.payment.findMany({ where: { orderId, status: 'succeeded' }, include: { refunds: true }, orderBy: { createdAt: 'desc' } });
+        let left = body.amount;
+        const parts: { paymentId: string; amount: number; method: (typeof payments)[number]['method'] }[] = [];
+        for (const p of payments) {
+          if (left === 0) break;
+          const avail = toNum(p.amount) - p.refunds.reduce((a, r) => a + toNum(r.amount), 0);
+          if (avail <= 0) continue;
+          if (p.method !== 'cash') throw conflict('GATEWAY_REFUND_UNSUPPORTED', 'Refund pembayaran non-tunai menunggu integrasi gateway');
+          const take = Math.min(avail, left);
+          parts.push({ paymentId: p.id, amount: take, method: p.method });
+          left -= take;
+        }
+        if (left > 0) throw conflict('NOTHING_TO_REFUND', 'Sisa pembayaran tidak cukup untuk refund ini');
+        for (const [i, part] of parts.entries())
+          await tx.refund.create({
+            data: {
+              tenantId: auth.tenant.id,
+              orderId,
+              paymentId: part.paymentId,
+              idempotencyKey: `${key}:${i}`,
+              amount: BigInt(part.amount),
+              method: part.method,
+              reason: body.reason,
+              approvedBy,
+              createdBy: auth.user.id,
+              deviceId: auth.device?.id ?? null,
+            },
+          });
+        const refundedTotal = toNum(o.refundedTotal) + body.amount;
+        const status = derivePaymentStatus(toNum(o.total), toNum(o.paidTotal), refundedTotal);
+        await tx.order.update({ where: { id: orderId }, data: { refundedTotal: BigInt(refundedTotal), paymentStatus: status } });
+        await this.audit.log(tx, {
+          tenantId: auth.tenant.id,
+          actorUserId: auth.user.id,
+          deviceId: auth.device?.id,
+          action: 'order.refunded',
+          entityType: 'order',
+          entityId: orderId,
+          data: { amount: body.amount, reason: body.reason, approvedBy, status },
+          ip: meta.ip,
+        });
+        await this.outbox(tx, auth.tenant.id, 'order.refunded', orderId, { amount: body.amount, status });
+        return { order: this.orderOut(await this.reload(tx, orderId)) };
+      });
+    } catch (e) {
+      if (isUniqueViolation(e) && (await replay())) return { order: await this.getOrder(auth, orderId), replayed: true };
+      throw e;
+    }
+  }
+
+  // ================================================================ helpers
+
+  private assertPayable(o: { fulfillmentStatus: string; total: bigint; paidTotal: bigint; refundedTotal: bigint }) {
+    if (o.fulfillmentStatus === 'cancelled') throw conflict('ORDER_CANCELLED', 'Pesanan sudah dibatalkan');
+    if (o.refundedTotal > 0n) throw conflict('ORDER_REFUNDED', 'Pesanan sudah direfund');
+    if (o.paidTotal >= o.total) throw conflict('ALREADY_PAID', 'Pesanan sudah lunas');
+  }
+
+  /** Adds money to the order and moves it to the kitchen queue when it becomes fully paid. */
+  private async applyPayment(tx: Tx, o: { id: string; tenantId: string; total: bigint; paidTotal: bigint; sentToKitchenAt: Date | null; pricing: unknown }, amount: number) {
+    const paid = toNum(o.paidTotal) + amount;
+    const status = derivePaymentStatus(toNum(o.total), paid, 0);
+    const trigger = (o.pricing as { kitchenTrigger?: string } | null)?.kitchenTrigger ?? 'on_paid';
+    const toKitchen = status === 'paid' && !o.sentToKitchenAt && trigger === 'on_paid';
+    await tx.order.update({ where: { id: o.id }, data: { paidTotal: BigInt(paid), paymentStatus: status, ...(toKitchen ? { sentToKitchenAt: new Date() } : {}) } });
+    if (status === 'paid') await this.outbox(tx, o.tenantId, 'order.paid', o.id, { total: toNum(o.total) });
+  }
+
+  private async lockOrder(tx: Tx, auth: TenantAuth, id: string) {
+    await tx.$queryRaw`SELECT id FROM orders WHERE id = ${id}::uuid FOR UPDATE`;
+    const o = await tx.order.findUnique({ where: { id } });
+    if (!o || !this.inScope(auth, o.outletId)) throw notFound('Pesanan');
+    return o;
+  }
+
+  private async loadScoped(tx: Tx, auth: TenantAuth, id: string) {
+    const o = await tx.order.findUnique({ where: { id }, include: ORDER_INCLUDE });
+    if (!o || !this.inScope(auth, o.outletId)) throw notFound('Pesanan');
+    return o;
+  }
+
+  private reload(tx: Tx, id: string) {
+    return tx.order.findUniqueOrThrow({ where: { id }, include: ORDER_INCLUDE });
+  }
+
+  private inScope(auth: TenantAuth, outletId: string) {
+    if (auth.device) return auth.device.outletId === outletId;
+    return auth.tenant.allOutlets || auth.tenant.outletIds.includes(outletId);
+  }
+
+  private outbox(tx: Tx, tenantId: string, type: string, aggregateId: string, payload: Prisma.InputJsonValue) {
+    return tx.outboxEvent.create({ data: { tenantId, type, aggregateId, payload } });
+  }
+
+  paymentOut(p: { id: string; method: string; provider: string | null; status: string; amount: bigint; tendered: bigint | null; change: bigint | null; providerData: unknown; paidAt: Date | null; createdAt: Date }) {
+    return {
+      id: p.id,
+      method: p.method,
+      provider: p.provider,
+      status: p.status,
+      amount: toNum(p.amount),
+      tendered: p.tendered === null ? null : toNum(p.tendered),
+      change: p.change === null ? null : toNum(p.change),
+      display: (p.providerData as { display?: unknown } | null)?.display ?? null,
+      expiresAt: (p.providerData as { expiresAt?: string } | null)?.expiresAt ?? null,
+      paidAt: p.paidAt,
+      createdAt: p.createdAt,
+    };
+  }
+
+  orderOut(o: OrderFull) {
+    return {
+      id: o.id,
+      number: o.number,
+      code: o.code,
+      channel: o.channel,
+      outlet: o.outlet,
+      businessDate: o.businessDate.toISOString().slice(0, 10),
+      type: o.type,
+      tableLabel: o.tableLabel,
+      customerName: o.customerName,
+      note: o.note,
+      paymentStatus: o.paymentStatus,
+      fulfillmentStatus: o.fulfillmentStatus,
+      sentToKitchenAt: o.sentToKitchenAt,
+      gross: toNum(o.gross),
+      itemDiscount: toNum(o.itemDiscount),
+      subtotal: toNum(o.subtotal),
+      orderDiscount: toNum(o.orderDiscount),
+      orderDiscountRule: o.orderDiscountType ? { type: o.orderDiscountType, value: toNum(o.orderDiscountValue) } : null,
+      net: toNum(o.net),
+      service: toNum(o.service),
+      tax: toNum(o.tax),
+      total: toNum(o.total),
+      paidTotal: toNum(o.paidTotal),
+      refundedTotal: toNum(o.refundedTotal),
+      due: Math.max(0, toNum(o.total) - toNum(o.paidTotal)),
+      pricing: o.pricing,
+      cancelledAt: o.cancelledAt,
+      cancelReason: o.cancelReason,
+      createdAt: o.createdAt,
+      items: o.items.map((i) => ({
+        id: i.id,
+        productId: i.productId,
+        name: i.name,
+        sku: i.sku,
+        qty: i.qty,
+        unitPrice: toNum(i.unitPrice),
+        modifiers: i.modifiers,
+        note: i.note,
+        discountRule: i.discountType ? { type: i.discountType, value: toNum(i.discountValue) } : null,
+        gross: toNum(i.gross),
+        itemDiscount: toNum(i.itemDiscount),
+        orderDiscount: toNum(i.orderDiscount),
+        net: toNum(i.net),
+        service: toNum(i.service),
+        tax: toNum(i.tax),
+        total: toNum(i.total),
+      })),
+      payments: o.payments.map((p) => this.paymentOut(p)),
+      refunds: o.refunds.map((r) => ({ id: r.id, amount: toNum(r.amount), method: r.method, reason: r.reason, createdAt: r.createdAt })),
+    };
+  }
+}

@@ -13,6 +13,7 @@ COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 COPY packages/db/package.json packages/db/
 COPY packages/contracts/package.json packages/contracts/
+COPY packages/domain/package.json packages/domain/
 RUN pnpm install --frozen-lockfile
 
 FROM deps AS build
@@ -20,6 +21,7 @@ ARG API_INTERNAL_URL=http://api:4000
 ENV API_INTERNAL_URL=${API_INTERNAL_URL}
 COPY . .
 RUN pnpm --filter @tenant-os/contracts build \
+ && pnpm --filter @tenant-os/domain build \
  && pnpm --filter @tenant-os/db build \
  && pnpm --filter @tenant-os/api build \
  && pnpm --filter @tenant-os/web build
@@ -30,6 +32,8 @@ COPY --from=build --chown=node:node /repo/package.json /repo/pnpm-workspace.yaml
 COPY --from=build --chown=node:node /repo/node_modules ./node_modules
 COPY --from=build --chown=node:node /repo/packages ./packages
 COPY --from=build --chown=node:node /repo/apps/api ./apps/api
+# menu photos volume: created here so the named volume inherits node ownership
+RUN mkdir -p /data/media && chown node:node /data/media
 USER node
 WORKDIR /repo/apps/api
 EXPOSE 4000

@@ -15,14 +15,38 @@ import { MembersController } from './modules/members/members.controller';
 import { MembersService } from './modules/members/members.service';
 import { PlatformController } from './modules/platform/platform.controller';
 import { TenantController } from './modules/tenant/tenant.controller';
+import { CatalogController } from './modules/catalog/catalog.controller';
+import { MenuService } from './modules/catalog/menu.service';
+import { MediaController } from './modules/media/media.controller';
+import { ApprovalService } from './modules/sales/approval.service';
+import { PaymentGateway } from './modules/sales/payment-provider';
+import { SalesController } from './modules/sales/sales.controller';
+import { SalesService } from './modules/sales/sales.service';
+import { WebhooksController } from './modules/sales/webhooks.controller';
 
 @Module({
   imports: [InfraModule],
-  controllers: [HealthController, AuthController, TenantController, MembersController, DevicesController, AuditController, PlatformController],
+  controllers: [
+    HealthController,
+    AuthController,
+    TenantController,
+    MembersController,
+    DevicesController,
+    AuditController,
+    PlatformController,
+    CatalogController,
+    SalesController,
+    WebhooksController,
+    MediaController,
+  ],
   providers: [
     AuthService,
     SessionService,
     MembersService,
+    MenuService,
+    ApprovalService,
+    PaymentGateway,
+    SalesService,
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
   ],

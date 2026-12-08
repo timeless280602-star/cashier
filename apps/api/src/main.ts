@@ -6,7 +6,7 @@ import { AppModule } from './app.module';
 import { buildOpenApi, configureApp } from './bootstrap';
 
 async function main() {
-  const app = await NestFactory.create(AppModule, { bodyParser: true });
+  const app = await NestFactory.create(AppModule, { bodyParser: true, rawBody: true });
   const cfg = configureApp(app);
   if (cfg.NODE_ENV !== 'production') SwaggerModule.setup('api/docs', app, buildOpenApi(app));
   await app.listen(cfg.API_PORT, '0.0.0.0');
