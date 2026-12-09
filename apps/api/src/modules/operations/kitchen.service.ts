@@ -6,6 +6,7 @@ import { conflict, forbidden, notFound } from '../../common/errors';
 import { DbService } from '../../infra/db.service';
 import { RealtimeService } from '../../infra/realtime.service';
 import { AuditService } from '../audit/audit.service';
+import { StockLedger } from '../inventory/ledger.service';
 import { requireOutlet } from './outlet';
 
 const KDS_WINDOW_MS = 12 * 3_600_000;
@@ -22,7 +23,14 @@ export class KitchenService {
     private readonly db: DbService,
     private readonly audit: AuditService,
     private readonly rt: RealtimeService,
+    private readonly ledger: StockLedger,
   ) {}
+
+  /** Outlets that take stock when food is made: the items that just left the queue take their ingredients. */
+  private async consumeStarted(tx: Tx, auth: TenantAuth, o: { id: string; pricing: unknown }, itemIds: string[]) {
+    if (!itemIds.length || (o.pricing as { stockTrigger?: string } | null)?.stockTrigger !== 'on_prepare') return;
+    await this.ledger.consumeOrder(tx, { tenantId: auth.tenant.id, orderId: o.id, itemIds, userId: auth.user.id });
+  }
 
   /** Assigns each item of an order to a station (category route → default station → none). */
   async route(tx: Tx, orderId: string) {
@@ -70,6 +78,7 @@ export class KitchenService {
         where: { id: itemId },
         data: { status: to, startedAt: item.startedAt ?? now, readyAt: to === 'ready' ? now : null },
       });
+      await this.consumeStarted(tx, auth, o, [itemId]);
       const fulfillment = await this.syncFulfillment(tx, o.id);
       await this.afterChange(tx, auth, o, fulfillment, { itemId, to });
       return { orderId: o.id, outletId: o.outletId, fulfillment };
@@ -88,10 +97,13 @@ export class KitchenService {
       const items = await tx.orderItem.findMany({ where });
       if (!items.length) throw notFound('Tiket');
       const now = new Date();
+      const moved: string[] = [];
       for (const i of items) {
         if (i.status === to || !canMoveItem(i.status as ItemStatus, to)) continue;
         await tx.orderItem.update({ where: { id: i.id }, data: { status: to, startedAt: i.startedAt ?? now, readyAt: to === 'ready' ? now : null } });
+        moved.push(i.id);
       }
+      await this.consumeStarted(tx, auth, o, moved);
       const fulfillment = await this.syncFulfillment(tx, orderId);
       await this.afterChange(tx, auth, o, fulfillment, { stationId: scope ?? null, to });
       return { orderId, outletId: o.outletId, fulfillment };

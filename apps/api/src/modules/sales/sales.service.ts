@@ -20,6 +20,8 @@ import { RealtimeService } from '../../infra/realtime.service';
 import { AuditService } from '../audit/audit.service';
 import { KitchenService } from '../operations/kitchen.service';
 import { MenuService } from '../catalog/menu.service';
+import { StockLedger } from '../inventory/ledger.service';
+import { RecipeService } from '../inventory/recipe.service';
 import { ApprovalService, type Approver } from './approval.service';
 import { GatewayService } from './gateway.service';
 import type { WebhookEvent } from './payment-provider';
@@ -61,6 +63,8 @@ export class SalesService {
     private readonly gateway: GatewayService,
     private readonly kitchen: KitchenService,
     private readonly rt: RealtimeService,
+    private readonly recipes: RecipeService,
+    private readonly ledger: StockLedger,
   ) {}
 
   /** Every order change refreshes the POS order lists, the KDS and the floor plan of its outlet. */
@@ -130,7 +134,7 @@ export class SalesService {
             pricing: this.pricingSnapshot(priced, settings),
             discountApprovedBy,
             createdBy: auth.user.id,
-            items: { create: this.itemRows({ lines, priced }) },
+            items: { create: await this.orderItems(tx, auth.tenant.id, outletId, input.type, { lines, priced }) },
           },
           include: ORDER_INCLUDE,
         });
@@ -195,7 +199,22 @@ export class SalesService {
   }
 
   async getOrder(auth: TenantAuth, id: string) {
-    return this.db.tenant(ctx(auth), async (tx) => this.orderOut(await this.loadScoped(tx, auth, id)));
+    return this.db.tenant(ctx(auth), async (tx) => {
+      const o = await this.loadScoped(tx, auth, id);
+      const out = this.orderOut(o);
+      // cost of goods is for people who see stock value, never for the till
+      if (auth.device || !auth.tenant.permissions.includes('inventory.read')) return out;
+      const estimate = o.items.reduce((a, i) => a + (i.status === 'cancelled' ? 0 : toNum(i.costEstimate)), 0);
+      const taken = o.items.filter((i) => i.consumedAt);
+      return {
+        ...out,
+        cogs: {
+          estimate,
+          actual: taken.length ? taken.reduce((a, i) => a + toNum(i.cost), 0) : null,
+          lines: o.items.map((i) => ({ id: i.id, costEstimate: i.costEstimate === null ? null : toNum(i.costEstimate), cost: i.cost === null ? null : toNum(i.cost), consumedAt: i.consumedAt, recipe: i.recipe })),
+        },
+      };
+    });
   }
 
   async listOrders(
@@ -273,6 +292,8 @@ export class SalesService {
       await tx.payment.updateMany({ where: { orderId: id, status: 'pending' }, data: { status: 'expired' } });
       await tx.order.update({ where: { id }, data: { fulfillmentStatus: 'cancelled', cancelledAt: new Date(), cancelReason: reason, cancelledBy: approvedBy } });
       await tx.orderItem.updateMany({ where: { orderId: id }, data: { status: 'cancelled' } });
+      // items already made keep their stock movement; the cost is written off as waste
+      const wasted = await this.ledger.wasteFromOrder(tx, { tenantId: auth.tenant.id, orderId: id, reason: 'voided', share: { num: 1, den: 1 }, userId: auth.user.id, note: reason });
       this.changed(tx, auth.tenant.id, o.outletId, id);
       await this.audit.log(tx, {
         tenantId: auth.tenant.id,
@@ -281,7 +302,7 @@ export class SalesService {
         action: 'order.voided',
         entityType: 'order',
         entityId: id,
-        data: { reason, approvedBy, total: toNum(o.total) },
+        data: { reason, approvedBy, total: toNum(o.total), ...(wasted ? { wastedCost: wasted } : {}) },
         ip: meta.ip,
       });
       await this.outbox(tx, auth.tenant.id, 'order.cancelled', id, { reason });
@@ -303,6 +324,8 @@ export class SalesService {
         await tx.orderItem.updateMany({ where: { orderId: id, status: { in: ['pending', 'preparing'] } }, data: { status: 'ready', readyAt: now } });
       }
       await tx.order.update({ where: { id }, data: { fulfillmentStatus: to, ...(to === 'completed' ? { completedAt: now } : {}) } });
+      // outlets that take stock when food is made: the order-level button made every live item
+      if ((o.pricing as { stockTrigger?: string } | null)?.stockTrigger === 'on_prepare') await this.ledger.consumeOrder(tx, { tenantId: auth.tenant.id, orderId: id, userId: auth.user.id });
       await this.audit.log(tx, { tenantId: auth.tenant.id, actorUserId: auth.user.id, deviceId: auth.device?.id, action: `order.${to}`, entityType: 'order', entityId: id, ip: meta.ip });
       this.changed(tx, auth.tenant.id, o.outletId, id);
       await this.outbox(tx, auth.tenant.id, 'order.fulfillment_changed', id, { from: o.fulfillmentStatus, to });
@@ -367,7 +390,7 @@ export class SalesService {
           paidAt: new Date(),
         },
       });
-      await this.applyPayment(tx, o, applied);
+      await this.applyPayment(tx, o, applied, auth.user.id);
       await this.audit.log(tx, {
         tenantId: auth.tenant.id,
         actorUserId: auth.user.id,
@@ -548,6 +571,8 @@ export class SalesService {
         const refundedTotal = toNum(o.refundedTotal) + body.amount;
         const status = derivePaymentStatus(toNum(o.total), toNum(o.paidTotal), refundedTotal);
         await tx.order.update({ where: { id: orderId }, data: { refundedTotal: BigInt(refundedTotal), paymentStatus: status } });
+        // a refund never puts ingredients back on the shelf: what was made is written off as waste
+        await this.ledger.wasteFromOrder(tx, { tenantId: auth.tenant.id, orderId, reason: 'returned', share: { num: body.amount, den: toNum(o.total) }, userId: auth.user.id, note: body.reason });
         await this.audit.log(tx, {
           tenantId: auth.tenant.id,
           actorUserId: auth.user.id,
@@ -604,7 +629,27 @@ export class SalesService {
   }
 
   pricingSnapshot(priced: Priced['priced'], settings: Priced['settings']) {
-    return { ...priced.applied, kitchenTrigger: settings.kitchenTrigger, receiptHeader: settings.receiptHeader, receiptFooter: settings.receiptFooter };
+    return { ...priced.applied, kitchenTrigger: settings.kitchenTrigger, stockTrigger: settings.stockTrigger, receiptHeader: settings.receiptHeader, receiptFooter: settings.receiptFooter };
+  }
+
+  /** Order lines with the recipe in force right now and its estimated cost of goods (Phase 4). */
+  async orderItems(tx: Tx, tenantId: string, outletId: string, type: OrderCreateInput['type'], p: Pick<Priced, 'lines' | 'priced'>) {
+    const snaps = await this.recipes.snapshot(
+      tx,
+      tenantId,
+      outletId,
+      type,
+      p.lines.map(({ l, sel }) => ({ productId: l.productId, optionIds: sel.modifiers.map((m) => m.optionId), qty: l.qty })),
+    );
+    return this.itemRows(p).map((row, i) => {
+      const s = snaps[i]!;
+      return {
+        ...row,
+        recipe: s.recipe ? (s.recipe as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
+        recipeVersionId: s.recipeVersionId,
+        costEstimate: s.costEstimate === null ? null : BigInt(s.costEstimate),
+      };
+    });
   }
 
   itemRows({ lines, priced }: Pick<Priced, 'lines' | 'priced'>) {
@@ -644,14 +689,19 @@ export class SalesService {
     if (o.paidTotal >= o.total) throw conflict('ALREADY_PAID', 'Pesanan sudah lunas');
   }
 
-  /** Adds money to the order and moves it to the kitchen queue when it becomes fully paid. */
-  private async applyPayment(tx: Tx, o: { id: string; tenantId: string; outletId: string; total: bigint; paidTotal: bigint; sentToKitchenAt: Date | null; pricing: unknown }, amount: number) {
+  /**
+   * Adds money to the order and moves it to the kitchen queue when it becomes fully paid. Outlets that
+   * take stock on payment (coffee bar without a KDS) take the ingredients out here, in the same transaction.
+   */
+  private async applyPayment(tx: Tx, o: { id: string; tenantId: string; outletId: string; total: bigint; paidTotal: bigint; sentToKitchenAt: Date | null; pricing: unknown }, amount: number, userId?: string | null) {
     const paid = toNum(o.paidTotal) + amount;
     const status = derivePaymentStatus(toNum(o.total), paid, 0);
-    const trigger = (o.pricing as { kitchenTrigger?: string } | null)?.kitchenTrigger ?? 'on_paid';
+    const snap = (o.pricing as { kitchenTrigger?: string; stockTrigger?: string } | null) ?? {};
+    const trigger = snap.kitchenTrigger ?? 'on_paid';
     const toKitchen = status === 'paid' && !o.sentToKitchenAt && trigger === 'on_paid';
     await tx.order.update({ where: { id: o.id }, data: { paidTotal: BigInt(paid), paymentStatus: status, ...(toKitchen ? { sentToKitchenAt: new Date() } : {}) } });
     if (toKitchen) await this.kitchen.route(tx, o.id);
+    if (status === 'paid' && (snap.stockTrigger ?? 'on_paid') === 'on_paid') await this.ledger.consumeOrder(tx, { tenantId: o.tenantId, orderId: o.id, userId });
     this.changed(tx, o.tenantId, o.outletId, o.id);
     if (status === 'paid') await this.outbox(tx, o.tenantId, 'order.paid', o.id, { total: toNum(o.total) });
   }

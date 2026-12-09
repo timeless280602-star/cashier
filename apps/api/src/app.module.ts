@@ -29,6 +29,12 @@ import { SalesService } from './modules/sales/sales.service';
 import { WebhooksController } from './modules/sales/webhooks.controller';
 import { SelfOrderController, SelfOrderPublicController } from './modules/selforder/selforder.controller';
 import { SelfOrderService } from './modules/selforder/selforder.service';
+import { CountsService } from './modules/inventory/counts.service';
+import { InventoryController, RecipesController } from './modules/inventory/inventory.controller';
+import { InventoryService } from './modules/inventory/inventory.service';
+import { StockLedger } from './modules/inventory/ledger.service';
+import { RecipeService } from './modules/inventory/recipe.service';
+import { TransfersService } from './modules/inventory/transfers.service';
 
 @Module({
   imports: [InfraModule],
@@ -48,6 +54,8 @@ import { SelfOrderService } from './modules/selforder/selforder.service';
     SelfOrderPublicController,
     SelfOrderController,
     MediaController,
+    InventoryController,
+    RecipesController,
   ],
   providers: [
     AuthService,
@@ -61,6 +69,11 @@ import { SelfOrderService } from './modules/selforder/selforder.service';
     BillsService,
     SalesService,
     SelfOrderService,
+    StockLedger,
+    RecipeService,
+    InventoryService,
+    TransfersService,
+    CountsService,
     { provide: APP_GUARD, useExisting: AuthGuard },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
   ],

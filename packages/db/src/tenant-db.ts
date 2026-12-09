@@ -26,7 +26,8 @@ export async function runInTenant<T>(
       await tx.$executeRaw`SELECT set_config('app.tenant_id', ${ctx.tenantId}, true), set_config('app.user_id', ${ctx.userId ?? ''}, true)`;
       return fn(tx);
     },
-    { isolationLevel: options?.isolationLevel, timeout: options?.timeout ?? 15_000 },
+    // under a lunch rush requests queue for a pooled connection instead of failing after Prisma's 2 s default
+    { isolationLevel: options?.isolationLevel, timeout: options?.timeout ?? 15_000, maxWait: 10_000 },
   );
 }
 

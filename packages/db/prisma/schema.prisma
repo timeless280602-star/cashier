@@ -467,6 +467,8 @@ model OutletSalesSettings {
   serviceRateBp      Int            @default(500) @map("service_rate_bp")
   serviceOrderTypes  OrderType[]    @default([dine_in]) @map("service_order_types")
   kitchenTrigger     KitchenTrigger @default(on_paid) @map("kitchen_trigger")
+  /// Phase 4: when a sold item takes its ingredients out of stock
+  stockTrigger       StockTrigger   @default(on_paid) @map("stock_trigger")
   receiptHeader      String?        @map("receipt_header")
   receiptFooter      String?        @map("receipt_footer")
   /// Phase 3b: customers order from a QR code and pay at the cashier
@@ -559,32 +561,40 @@ model Order {
  * Everything needed to reprint or report the line later is copied here (snapshot).
  */
 model OrderItem {
-  id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenantId      String     @map("tenant_id") @db.Uuid
-  orderId       String     @map("order_id") @db.Uuid
-  productId     String     @map("product_id") @db.Uuid
-  position      Int
-  name          String
-  sku           String
-  basePrice     BigInt     @map("base_price")
-  unitPrice     BigInt     @map("unit_price") // base + modifiers
-  qty           Int
-  modifiers     Json // [{groupId, groupName, optionId, name, priceDelta}]
-  note          String?
-  discountType  String?    @map("discount_type")
-  discountValue BigInt?    @map("discount_value")
-  gross         BigInt
-  itemDiscount  BigInt     @map("item_discount")
-  orderDiscount BigInt     @map("order_discount")
-  net           BigInt
-  service       BigInt
-  tax           BigInt
-  total         BigInt
-  stationId     String?    @map("station_id") @db.Uuid // routed at send-to-kitchen time
-  status        ItemStatus @default(pending)
-  startedAt     DateTime?  @map("started_at") @db.Timestamptz(3)
-  readyAt       DateTime?  @map("ready_at") @db.Timestamptz(3)
-  order         Order      @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Cascade)
+  id              String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String     @map("tenant_id") @db.Uuid
+  orderId         String     @map("order_id") @db.Uuid
+  productId       String     @map("product_id") @db.Uuid
+  position        Int
+  name            String
+  sku             String
+  basePrice       BigInt     @map("base_price")
+  unitPrice       BigInt     @map("unit_price") // base + modifiers
+  qty             Int
+  modifiers       Json // [{groupId, groupName, optionId, name, priceDelta}]
+  note            String?
+  discountType    String?    @map("discount_type")
+  discountValue   BigInt?    @map("discount_value")
+  gross           BigInt
+  itemDiscount    BigInt     @map("item_discount")
+  orderDiscount   BigInt     @map("order_discount")
+  net             BigInt
+  service         BigInt
+  tax             BigInt
+  total           BigInt
+  stationId       String?    @map("station_id") @db.Uuid // routed at send-to-kitchen time
+  /// Phase 4: recipe in force when the order was taken, per one unit: [{itemId, name, unit, qty}]
+  recipe          Json?
+  recipeVersionId String?    @map("recipe_version_id") @db.Uuid
+  /// estimated cost of goods for the whole line when ordered (minor units)
+  costEstimate    BigInt?    @map("cost_estimate")
+  /// actual cost of goods from the stock ledger, set when the ingredients were taken out
+  cost            BigInt?
+  consumedAt      DateTime?  @map("consumed_at") @db.Timestamptz(3)
+  status          ItemStatus @default(pending)
+  startedAt       DateTime?  @map("started_at") @db.Timestamptz(3)
+  readyAt         DateTime?  @map("ready_at") @db.Timestamptz(3)
+  order           Order      @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Cascade)
 
   @@unique([tenantId, id])
   @@index([orderId])
@@ -826,4 +836,375 @@ model SelfOrderPoint {
   @@unique([tenantId, id])
   @@index([outletId])
   @@map("self_order_points")
+}
+
+// ================================================================ Phase 4: stock, recipes, cost of goods
+
+enum StockTrigger {
+  on_paid // coffee stand without a kitchen display: ingredients leave when the order is paid
+  on_prepare // kitchens with a KDS: when an item is started (or the order is completed)
+}
+
+enum BaseUnit {
+  g
+  ml
+  pcs
+}
+
+enum StockItemKind {
+  ingredient
+  packaging
+  other
+}
+
+enum StockLocationKind {
+  outlet
+  warehouse
+}
+
+/// The nine ways stock moves. Every change to a balance is one of these rows; balances are only a cache.
+enum StockMoveKind {
+  opening
+  receipt
+  sale
+  waste
+  transfer_out
+  transfer_in
+  count
+  adjustment
+  purchase_return
+}
+
+enum StockTransferStatus {
+  requested
+  approved
+  sent
+  received
+  cancelled
+}
+
+enum StockCountStatus {
+  open
+  posted
+  cancelled
+}
+
+enum WasteReason {
+  expired
+  damaged
+  spilled
+  prep_error
+  returned // a refunded order whose items were already made
+  voided // an order cancelled after its items were made
+  transfer_loss
+  other
+}
+
+/// Where stock sits: every outlet has one (created with the outlet), plus optional central warehouses.
+model StockLocation {
+  id        String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String            @map("tenant_id") @db.Uuid
+  outletId  String?           @unique @map("outlet_id") @db.Uuid
+  name      String
+  kind      StockLocationKind
+  status    CatalogStatus     @default(active)
+  createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@map("stock_locations")
+}
+
+/// Raw material or packaging. Quantities are kept in the base unit (g, ml, pcs).
+model InventoryItem {
+  id           String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String              @map("tenant_id") @db.Uuid
+  name         String
+  sku          String
+  kind         StockItemKind       @default(ingredient)
+  baseUnit     BaseUnit            @map("base_unit")
+  /// planning cost per base unit, used until the first receipt sets a real average
+  standardCost Decimal             @default(0) @map("standard_cost") @db.Decimal(18, 4)
+  trackBatches Boolean             @default(false) @map("track_batches")
+  note         String?
+  status       CatalogStatus       @default(active)
+  createdAt    DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  units        InventoryItemUnit[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, sku])
+  @@map("inventory_items")
+}
+
+/// Purchase or counting units of one item, e.g. "pack 1 kg" = 1000 g, "karton" = 12 pcs.
+model InventoryItemUnit {
+  id       String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId String        @map("tenant_id") @db.Uuid
+  itemId   String        @map("item_id") @db.Uuid
+  name     String
+  factor   Decimal       @db.Decimal(18, 3) // base units in one of this unit
+  item     InventoryItem @relation(fields: [tenantId, itemId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([itemId, name])
+  @@map("inventory_item_units")
+}
+
+/// Cache of the ledger per location and item. Recomputable from stock_movements.
+model StockBalance {
+  tenantId   String   @map("tenant_id") @db.Uuid
+  locationId String   @map("location_id") @db.Uuid
+  itemId     String   @map("item_id") @db.Uuid
+  qty        Decimal  @default(0) @db.Decimal(18, 3)
+  /// moving average cost per base unit (minor units)
+  avgCost    Decimal  @default(0) @map("avg_cost") @db.Decimal(18, 4)
+  updatedAt  DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@id([locationId, itemId])
+  @@index([tenantId, itemId])
+  @@map("stock_balances")
+}
+
+/// The stock ledger. A source (order item, receipt, transfer, count...) moves an item at a location at most once.
+model StockMovement {
+  id         BigInt        @id @default(autoincrement())
+  tenantId   String        @map("tenant_id") @db.Uuid
+  locationId String        @map("location_id") @db.Uuid
+  itemId     String        @map("item_id") @db.Uuid
+  kind       StockMoveKind
+  qty        Decimal       @db.Decimal(18, 3) // signed: + in, - out
+  unitCost   Decimal       @map("unit_cost") @db.Decimal(18, 4)
+  value      BigInt // signed, minor units
+  qtyAfter   Decimal       @map("qty_after") @db.Decimal(18, 3)
+  sourceType String        @map("source_type")
+  sourceId   String        @map("source_id") @db.Uuid
+  sourceLine Int           @default(0) @map("source_line")
+  /// batches the quantity came from or went to: [{batchId, qty}]
+  batches    Json?
+  note       String?
+  /// the balance went below zero (accepted, shown for follow-up)
+  negative   Boolean       @default(false)
+  createdBy  String?       @map("created_by") @db.Uuid
+  createdAt  DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, sourceType, sourceId, sourceLine, locationId, itemId, kind])
+  @@index([tenantId, locationId, itemId, id(sort: Desc)])
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("stock_movements")
+}
+
+/// A received lot with its expiry. Sales and waste take from the batch that expires first.
+model StockBatch {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  locationId   String    @map("location_id") @db.Uuid
+  itemId       String    @map("item_id") @db.Uuid
+  code         String
+  expiresOn    DateTime? @map("expires_on") @db.Date
+  qtyReceived  Decimal   @map("qty_received") @db.Decimal(18, 3)
+  qtyRemaining Decimal   @map("qty_remaining") @db.Decimal(18, 3)
+  unitCost     Decimal   @map("unit_cost") @db.Decimal(18, 4)
+  sourceType   String    @map("source_type")
+  sourceId     String    @map("source_id") @db.Uuid
+  receivedAt   DateTime  @default(now()) @map("received_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@index([locationId, itemId, expiresOn])
+  @@map("stock_batches")
+}
+
+/// Goods coming in without a purchase order (Phase 5 links purchase orders here), or opening stock.
+model GoodsReceipt {
+  id           String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String             @map("tenant_id") @db.Uuid
+  locationId   String             @map("location_id") @db.Uuid
+  clientRef    String             @map("client_ref") @db.Uuid
+  kind         StockMoveKind // receipt or opening
+  supplierName String?            @map("supplier_name")
+  reference    String?
+  note         String?
+  total        BigInt
+  createdBy    String             @map("created_by") @db.Uuid
+  createdAt    DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  lines        GoodsReceiptLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, clientRef])
+  @@index([tenantId, locationId, createdAt(sort: Desc)])
+  @@map("goods_receipts")
+}
+
+model GoodsReceiptLine {
+  id        String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String       @map("tenant_id") @db.Uuid
+  receiptId String       @map("receipt_id") @db.Uuid
+  position  Int
+  itemId    String       @map("item_id") @db.Uuid
+  unitName  String       @map("unit_name") // as entered, e.g. "pack 1 kg"
+  unitQty   Decimal      @map("unit_qty") @db.Decimal(18, 3)
+  qty       Decimal      @db.Decimal(18, 3) // base units
+  unitCost  Decimal      @map("unit_cost") @db.Decimal(18, 4) // per base unit
+  value     BigInt
+  batchCode String?      @map("batch_code")
+  expiresOn DateTime?    @map("expires_on") @db.Date
+  receipt   GoodsReceipt @relation(fields: [tenantId, receiptId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([receiptId, position])
+  @@map("goods_receipt_lines")
+}
+
+model WasteRecord {
+  id         String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String      @map("tenant_id") @db.Uuid
+  locationId String      @map("location_id") @db.Uuid
+  itemId     String      @map("item_id") @db.Uuid
+  qty        Decimal     @db.Decimal(18, 3) // base units, positive
+  value      BigInt // positive, minor units
+  reason     WasteReason
+  note       String?
+  /// manual entries move stock themselves; order and transfer entries only explain stock that already left
+  sourceType String      @map("source_type")
+  sourceId   String?     @map("source_id") @db.Uuid
+  clientRef  String?     @map("client_ref") @db.Uuid
+  createdBy  String?     @map("created_by") @db.Uuid
+  createdAt  DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, locationId, createdAt(sort: Desc)])
+  @@index([sourceId])
+  @@map("waste_records")
+}
+
+model StockTransfer {
+  id             String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId       String              @map("tenant_id") @db.Uuid
+  number         Int
+  fromLocationId String              @map("from_location_id") @db.Uuid
+  toLocationId   String              @map("to_location_id") @db.Uuid
+  status         StockTransferStatus @default(requested)
+  note           String?
+  requestedBy    String              @map("requested_by") @db.Uuid
+  requestedAt    DateTime            @default(now()) @map("requested_at") @db.Timestamptz(3)
+  approvedBy     String?             @map("approved_by") @db.Uuid
+  approvedAt     DateTime?           @map("approved_at") @db.Timestamptz(3)
+  sentBy         String?             @map("sent_by") @db.Uuid
+  sentAt         DateTime?           @map("sent_at") @db.Timestamptz(3)
+  receivedBy     String?             @map("received_by") @db.Uuid
+  receivedAt     DateTime?           @map("received_at") @db.Timestamptz(3)
+  cancelledBy    String?             @map("cancelled_by") @db.Uuid
+  cancelledAt    DateTime?           @map("cancelled_at") @db.Timestamptz(3)
+  cancelReason   String?             @map("cancel_reason")
+  updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lines          StockTransferLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, number])
+  @@index([tenantId, status])
+  @@map("stock_transfers")
+}
+
+model StockTransferLine {
+  id           String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String        @map("tenant_id") @db.Uuid
+  transferId   String        @map("transfer_id") @db.Uuid
+  position     Int
+  itemId       String        @map("item_id") @db.Uuid
+  qtyRequested Decimal       @map("qty_requested") @db.Decimal(18, 3)
+  qtySent      Decimal?      @map("qty_sent") @db.Decimal(18, 3)
+  qtyReceived  Decimal?      @map("qty_received") @db.Decimal(18, 3)
+  unitCost     Decimal?      @map("unit_cost") @db.Decimal(18, 4)
+  /// batches taken at the source when sent: [{batchId, code, expiresOn, qty}]
+  batches      Json?
+  transfer     StockTransfer @relation(fields: [tenantId, transferId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([transferId, position])
+  @@map("stock_transfer_lines")
+}
+
+/// Stock take. The expected quantity is captured when a line is counted, so sales during the count do not skew it.
+model StockCount {
+  id            String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String           @map("tenant_id") @db.Uuid
+  number        Int
+  locationId    String           @map("location_id") @db.Uuid
+  status        StockCountStatus @default(open)
+  note          String?
+  createdBy     String           @map("created_by") @db.Uuid
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  postedBy      String?          @map("posted_by") @db.Uuid
+  postedAt      DateTime?        @map("posted_at") @db.Timestamptz(3)
+  varianceValue BigInt?          @map("variance_value")
+  updatedAt     DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lines         StockCountLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, number])
+  @@index([tenantId, locationId, createdAt(sort: Desc)])
+  @@map("stock_counts")
+}
+
+model StockCountLine {
+  id          String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String     @map("tenant_id") @db.Uuid
+  countId     String     @map("count_id") @db.Uuid
+  itemId      String     @map("item_id") @db.Uuid
+  expectedQty Decimal?   @map("expected_qty") @db.Decimal(18, 3)
+  countedQty  Decimal?   @map("counted_qty") @db.Decimal(18, 3)
+  countedBy   String?    @map("counted_by") @db.Uuid
+  countedAt   DateTime?  @map("counted_at") @db.Timestamptz(3)
+  unitCost    Decimal?   @map("unit_cost") @db.Decimal(18, 4)
+  count       StockCount @relation(fields: [tenantId, countId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([countId, itemId])
+  @@map("stock_count_lines")
+}
+
+/// Restock rule per location: below the reorder point, suggest ordering up to the par level.
+model ReorderRule {
+  tenantId     String   @map("tenant_id") @db.Uuid
+  locationId   String   @map("location_id") @db.Uuid
+  itemId       String   @map("item_id") @db.Uuid
+  reorderPoint Decimal  @map("reorder_point") @db.Decimal(18, 3)
+  parLevel     Decimal  @map("par_level") @db.Decimal(18, 3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@id([locationId, itemId])
+  @@map("reorder_rules")
+}
+
+/// A recipe version for a product (its base) or for a modifier option (added whenever that option is chosen).
+/// The version in force when an order is taken is copied onto the order line.
+model RecipeVersion {
+  id            String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String       @map("tenant_id") @db.Uuid
+  productId     String?      @map("product_id") @db.Uuid
+  optionId      String?      @map("option_id") @db.Uuid
+  version       Int
+  effectiveFrom DateTime     @map("effective_from") @db.Timestamptz(3)
+  note          String?
+  createdBy     String       @map("created_by") @db.Uuid
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  lines         RecipeLine[]
+
+  @@unique([tenantId, id])
+  @@index([productId, effectiveFrom(sort: Desc)])
+  @@index([optionId, effectiveFrom(sort: Desc)])
+  @@map("recipe_versions")
+}
+
+model RecipeLine {
+  id         String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String        @map("tenant_id") @db.Uuid
+  versionId  String        @map("version_id") @db.Uuid
+  position   Int
+  itemId     String        @map("item_id") @db.Uuid
+  qty        Decimal       @db.Decimal(18, 3) // base units per one product
+  /// all must hold: [{optionId, selected}], e.g. "oat milk not chosen"
+  conditions Json          @default("[]")
+  /// empty = every order type; e.g. cups and lids for takeaway only
+  orderTypes OrderType[]   @default([]) @map("order_types")
+  version    RecipeVersion @relation(fields: [tenantId, versionId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([versionId, position])
+  @@map("recipe_lines")
 }

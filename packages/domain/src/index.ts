@@ -3,3 +3,4 @@ export * from './pricing';
 export * from './modifiers';
 export * from './payments';
 export * from './kitchen';
+export * from './stock';

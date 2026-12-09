@@ -22,6 +22,14 @@ export const PERMISSIONS = {
   'payments.settings': 'Pilih payment gateway dan simpan kredensialnya',
   'floor.manage': 'Kelola stasiun dapur, area, meja, dan denah',
   'reservations.manage': 'Catat dan ubah reservasi',
+  'inventory.read': 'Lihat stok, pergerakan, dan nilai persediaan',
+  'inventory.manage': 'Kelola bahan, satuan, gudang, dan batas restock',
+  'inventory.receive': 'Catat penerimaan barang dan saldo awal',
+  'inventory.adjust': 'Catat waste dan koreksi stok',
+  'inventory.count': 'Buat dan isi opname',
+  'inventory.transfer': 'Minta, kirim, dan terima transfer stok',
+  'inventory.approve': 'Setujui transfer dan posting hasil opname',
+  'recipes.manage': 'Kelola resep dan lihat HPP',
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -59,6 +67,14 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       'sales.settings',
       'floor.manage',
       'reservations.manage',
+      'inventory.read',
+      'inventory.manage',
+      'inventory.receive',
+      'inventory.adjust',
+      'inventory.count',
+      'inventory.transfer',
+      'inventory.approve',
+      'recipes.manage',
     ],
     allOutletsByDefault: false,
   },
@@ -66,9 +82,14 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
   { key: 'barista', name: 'Barista', permissions: ['kds.access', 'catalog.availability'], allOutletsByDefault: false },
   { key: 'kitchen_staff', name: 'Kitchen Staff', permissions: ['kds.access', 'catalog.availability'], allOutletsByDefault: false },
   { key: 'waiter', name: 'Waiter', permissions: ['pos.access', 'reservations.manage'], allOutletsByDefault: false },
-  { key: 'inventory_staff', name: 'Inventory Staff', permissions: [], allOutletsByDefault: false },
-  { key: 'finance_staff', name: 'Finance Staff', permissions: ['sales.read'], allOutletsByDefault: true },
-  { key: 'auditor', name: 'Auditor', permissions: ['member.read', 'audit.read', 'sales.read'], allOutletsByDefault: true },
+  {
+    key: 'inventory_staff',
+    name: 'Inventory Staff',
+    permissions: ['inventory.read', 'inventory.receive', 'inventory.adjust', 'inventory.count', 'inventory.transfer'],
+    allOutletsByDefault: false,
+  },
+  { key: 'finance_staff', name: 'Finance Staff', permissions: ['sales.read', 'inventory.read'], allOutletsByDefault: true },
+  { key: 'auditor', name: 'Auditor', permissions: ['member.read', 'audit.read', 'sales.read', 'inventory.read'], allOutletsByDefault: true },
 ];
 
 /** True when `granted` contains every permission in `requested` (used to block privilege escalation). */

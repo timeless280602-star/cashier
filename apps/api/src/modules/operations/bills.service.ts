@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import type { Tx } from '@tenant-os/db';
+import { Prisma, type Tx } from '@tenant-os/db';
 import { priceOrder, PricingError, type OrderType } from '@tenant-os/domain';
 import type { TenantAuth } from '../../common/auth-context';
 import { badRequest, conflict } from '../../common/errors';
@@ -139,7 +139,12 @@ export class BillsService {
         // part of a line: the original keeps the rest (and an amount discount), the new line gets a percent discount only
         const keep = it.qty - q;
         const g = (qty: number) => it.unitPrice * BigInt(qty);
-        await tx.orderItem.update({ where: { id: it.id }, data: { qty: keep, gross: g(keep), itemDiscount: 0n, orderDiscount: 0n, net: g(keep), service: 0n, tax: 0n, total: g(keep) } });
+        // the recipe snapshot and any cost already taken from stock are shared in proportion
+        const part = (v: bigint | null, n: number) => (v === null ? null : (v * BigInt(n)) / BigInt(it.qty));
+        await tx.orderItem.update({
+          where: { id: it.id },
+          data: { qty: keep, gross: g(keep), itemDiscount: 0n, orderDiscount: 0n, net: g(keep), service: 0n, tax: 0n, total: g(keep), costEstimate: part(it.costEstimate, keep), cost: part(it.cost, keep) },
+        });
         await tx.orderItem.create({
           data: {
             tenantId: auth.tenant.id,
@@ -166,6 +171,11 @@ export class BillsService {
             status: it.status,
             startedAt: it.startedAt,
             readyAt: it.readyAt,
+            recipe: it.recipe === null ? Prisma.DbNull : (it.recipe as Prisma.InputJsonValue),
+            recipeVersionId: it.recipeVersionId,
+            costEstimate: it.costEstimate === null ? null : it.costEstimate - (it.costEstimate * BigInt(keep)) / BigInt(it.qty),
+            cost: it.cost === null ? null : it.cost - (it.cost * BigInt(keep)) / BigInt(it.qty),
+            consumedAt: it.consumedAt,
           },
         });
       }

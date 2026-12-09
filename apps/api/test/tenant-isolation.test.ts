@@ -154,6 +154,27 @@ describe('PostgreSQL RLS (tos_app role)', () => {
     });
   });
 
+  it('every table with a tenant_id has forced row-level security and a policy (sessions are system-only)', async () => {
+    const r = await pg.query(`
+      SELECT c.relname AS t, c.relrowsecurity AS rls, c.relforcerowsecurity AS forced, (SELECT count(*)::int FROM pg_policy p WHERE p.polrelid = c.oid) AS policies
+      FROM pg_class c
+      WHERE c.relkind = 'r' AND c.relnamespace = 'public'::regnamespace
+        AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped)`);
+    expect(r.rows.length).toBeGreaterThan(40);
+    const unsafe = r.rows.filter((x: any) => x.t !== 'sessions' && !(x.rls && x.forced && x.policies > 0)).map((x: any) => x.t);
+    expect(unsafe).toEqual([]);
+  });
+
+  it('the stock ledger, receipts and recipe versions are append-only for the app role', async () => {
+    for (const t of ['stock_movements', 'goods_receipt_lines', 'recipe_versions', 'recipe_lines'])
+      await inTenant(A.tenantId, async () => {
+        await expect(pg.query(`UPDATE ${t} SET tenant_id = tenant_id`), t).rejects.toThrow(/permission denied/);
+      });
+    await inTenant(A.tenantId, async () => {
+      await expect(pg.query(`DELETE FROM stock_movements`)).rejects.toThrow(/permission denied/);
+    });
+  });
+
   it('a transaction-local tenant setting does not leak to the next transaction on the same connection', async () => {
     await inTenant(A.tenantId, async () => undefined);
     const r = await pg.query(`SELECT count(*)::int AS n FROM outlets`);

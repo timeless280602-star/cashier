@@ -6,6 +6,7 @@ import { toNum } from '../../common/money';
 
 export interface OutletSettings extends PricingSettings {
   kitchenTrigger: 'on_paid' | 'on_create';
+  stockTrigger: 'on_paid' | 'on_prepare';
   receiptHeader: string | null;
   receiptFooter: string | null;
   selfOrderEnabled: boolean;
@@ -34,7 +35,7 @@ export class MenuService {
   async settings(tx: Tx, outletId: string): Promise<OutletSettings> {
     const s = await tx.outletSalesSettings.findUnique({ where: { outletId } });
     if (!s)
-      return { ...DEFAULT_PRICING_SETTINGS, kitchenTrigger: 'on_paid', receiptHeader: null, receiptFooter: null, ...SELF_ORDER_DEFAULTS, isDefault: true };
+      return { ...DEFAULT_PRICING_SETTINGS, kitchenTrigger: 'on_paid', stockTrigger: 'on_paid', receiptHeader: null, receiptFooter: null, ...SELF_ORDER_DEFAULTS, isDefault: true };
     return {
       taxEnabled: s.taxEnabled,
       taxName: s.taxName,
@@ -44,6 +45,7 @@ export class MenuService {
       serviceRateBp: s.serviceRateBp,
       serviceOrderTypes: s.serviceOrderTypes as OrderType[],
       kitchenTrigger: s.kitchenTrigger,
+      stockTrigger: s.stockTrigger,
       receiptHeader: s.receiptHeader,
       receiptFooter: s.receiptFooter,
       selfOrderEnabled: s.selfOrderEnabled,

@@ -192,7 +192,7 @@ export class SelfOrderService implements OnApplicationBootstrap, OnApplicationSh
             total: BigInt(priced.total),
             pricing: this.sales.pricingSnapshot(priced, settings),
             createdBy: null,
-            items: { create: this.sales.itemRows({ lines, priced }) },
+            items: { create: await this.sales.orderItems(tx, p.tenantId, p.outletId, input.type, { lines, priced }) },
           },
           include: TRACK_INCLUDE,
         });

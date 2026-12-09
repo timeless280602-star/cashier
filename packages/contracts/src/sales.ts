@@ -75,6 +75,8 @@ export const salesSettingsSchema = z
     serviceRateBp: z.number().int().min(0).max(10_000),
     serviceOrderTypes: z.array(z.enum(ORDER_TYPE_VALUES)).max(4),
     kitchenTrigger: z.enum(['on_paid', 'on_create']),
+    /** when sold items take their ingredients out of stock */
+    stockTrigger: z.enum(['on_paid', 'on_prepare']),
     receiptHeader: z.string().trim().max(200).nullable(),
     receiptFooter: z.string().trim().max(200).nullable(),
     /** guests may order from a QR code and pay at the cashier */
