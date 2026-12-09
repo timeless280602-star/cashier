@@ -112,8 +112,14 @@ export class OfflineSyncService {
     if (p && (!o || p.orderId !== o.id)) throw conflict('IDEMPOTENCY_KEY_REUSED', 'Kunci pembayaran sudah dipakai untuk pesanan lain');
     if (!o) return null;
     if (o.outletId !== device.outletId) throw conflict('CLIENT_REF_REUSED', 'Referensi pesanan sudah dipakai di outlet lain');
-    if (p) return { clientRef: s.clientRef, status: 'exists', orderId: o.id, number: o.number, code: o.code, flags: o.syncFlags as OfflineFlag[] };
-    return null;
+    if (!p) return null;
+    // paid online, but the till never got the answer and printed an offline receipt: make that receipt findable
+    if (!o.offlineRef)
+      await tx.order.update({
+        where: { id: o.id },
+        data: { offlineRef: s.localRef, syncedAt: new Date(), syncInfo: { occurredAt: s.occurredAt, device: device.name, recordedOnline: true } },
+      });
+    return { clientRef: s.clientRef, status: 'exists', orderId: o.id, number: o.number, code: o.code, flags: o.syncFlags as OfflineFlag[] };
   }
 
   private async record(tx: Tx, auth: TenantAuth, device: Device, s: OfflineSaleInput, operatorActive: boolean, meta: { ip?: string }): Promise<OfflineSyncResult> {

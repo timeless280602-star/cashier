@@ -1,12 +1,13 @@
 'use client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { problemMessage, quickTenders, resolveSelection, type Discount } from '@tenant-os/domain';
-import { AlertTriangle, ArrowLeft, Banknote, Check, CreditCard, Delete, Info, Lock, Minus, Play, Plus, Printer, QrCode, Search, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Banknote, Check, CloudOff, CreditCard, Delete, Info, Lock, Minus, Play, Plus, Printer, QrCode, Search, X } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
-import { api, ApiError, qs, type Page } from '@/lib/api';
+import { api, ApiError, isNetworkError, qs, reach, type Page } from '@/lib/api';
+import { enqueue, offlineSale } from '@/lib/offline/outbox';
 import {
   FULFILLMENT_LABEL,
   METHOD_LABEL,
@@ -21,7 +22,8 @@ import {
   type OrderListItem,
   type PaymentRow,
 } from '@/lib/sales';
-import { discountLabel, priceCart } from './cart';
+import { discountLabel, offlineIssue, priceCart } from './cart';
+import { SyncModal } from './sync';
 import { usePos, type Approver } from './context';
 import { Art } from './workstation';
 import { SplitModal } from './floor';
@@ -65,6 +67,8 @@ function ModalSwitch() {
       return <SelfOrderModal code={m.code} />;
     case 'member':
       return <MemberModal />;
+    case 'sync':
+      return <SyncModal />;
   }
 }
 
@@ -211,6 +215,7 @@ function PayModal({ target }: { target: 'cart' | OrderDetail }) {
   const label = target === 'cart' ? 'pesanan baru' : orderNo(target.number);
   const [t, setT] = useState('');
   const [meth, setMeth] = useState<'cash' | 'qris'>('cash');
+  const offline = !x.online;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [pending, setPending] = useState<{ order: OrderDetail; payment: PaymentRow } | null>(null);
@@ -228,12 +233,45 @@ function PayModal({ target }: { target: 'cart' | OrderDetail }) {
     x.setModal({ k: 'receipt', order, change });
   };
 
+  /**
+   * Phase 8: cash taken without the server. The sale is written to the device (durably) before the receipt shows;
+   * the same cart id and payment key go with it, so if the server did receive the online attempt nothing is doubled.
+   */
+  const payOffline = async (dropped: boolean) => {
+    if (target !== 'cart' || !cartPriced?.ok) throw new Error('Pesanan tersimpan hanya bisa dibayar saat online.');
+    const issue = offlineIssue(x.cart, x.menu, x.operator.permissions);
+    if (issue) throw new Error(dropped ? `Koneksi terputus. ${issue}` : issue);
+    const sale = offlineSale({
+      cart: x.cart,
+      priced: cartPriced.r,
+      menu: x.menu,
+      operator: { membershipId: x.operator.membershipId, name: x.operator.name },
+      tendered: tv,
+      paymentKey: keyRef.current,
+    });
+    const entry = await enqueue(sale.build);
+    keyRef.current = newKey();
+    x.finishCart();
+    x.setModal({ k: 'receipt', order: entry.receipt, change: (entry.receipt.payments[0]?.change ?? 0) });
+    if (dropped) toast.warning('Koneksi terputus saat membayar. Transaksi disimpan di perangkat dan dikirim otomatis saat online.');
+  };
+
   const payCash = async (partial: boolean) => {
     setBusy(true);
     setError('');
+    if (offline && !partial) {
+      try {
+        await payOffline(false);
+      } catch (e) {
+        setError(errMsg(e));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     try {
       const order = await orderFor();
-      const res = await fetch(`/api/v1/orders/${order.id}/payments`, {
+      const res = await reach(`/api/v1/orders/${order.id}/payments`, {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': keyRef.current },
@@ -252,6 +290,14 @@ function PayModal({ target }: { target: 'cart' | OrderDetail }) {
       done(body.order, body.payment.change);
     } catch (e) {
       if (e instanceof Error && e.message === 'Persetujuan dibatalkan') setError('Diskon belum disetujui. Hapus diskon atau minta persetujuan manager.');
+      else if (isNetworkError(e) && target === 'cart' && !partial) {
+        // the line dropped in the middle of the payment: the till takes over offline (same cart id, same key)
+        try {
+          await payOffline(true);
+        } catch (e2) {
+          setError(errMsg(e2));
+        }
+      } else if (isNetworkError(e)) setError('Koneksi terputus. Pembayaran sebagian dan pesanan tersimpan menunggu koneksi kembali.');
       else setError(errMsg(e));
     } finally {
       setBusy(false);
@@ -290,12 +336,12 @@ function PayModal({ target }: { target: 'cart' | OrderDetail }) {
           <>
             <button className="btn" onClick={() => x.setModal(null)} disabled={busy}><ArrowLeft size={16} {...IC} />Kembali ke pesanan</button>
             <span style={{ flex: 1 }} />
-            {meth === 'cash' && t && ch < 0 && (
+            {meth === 'cash' && t && ch < 0 && !offline && (
               <button className="btn" disabled={busy} onClick={() => payCash(true)}>Terima sebagian {rp(tv)}</button>
             )}
-            {meth === 'cash' ? (
+            {meth === 'cash' || offline ? (
               <button className="btn pri" style={{ minWidth: 240, minHeight: 52, fontSize: 16 }} data-testid="confirm-pay" disabled={busy || !t || ch < 0} onClick={() => payCash(false)}>
-                <Banknote size={18} {...IC} />{busy ? 'Memproses…' : `Terima tunai ${t && ch >= 0 ? rp(tv) : ''}`}
+                {offline ? <CloudOff size={18} {...IC} /> : <Banknote size={18} {...IC} />}{busy ? 'Memproses…' : `Terima tunai ${t && ch >= 0 ? rp(tv) : ''}${offline ? ' (offline)' : ''}`}
               </button>
             ) : (
               <button className="btn pri" style={{ minWidth: 240, minHeight: 52, fontSize: 16 }} disabled={busy || !gw} onClick={startQris}>
@@ -316,11 +362,17 @@ function PayModal({ target }: { target: 'cart' | OrderDetail }) {
               <div className="bigfig num" aria-live="polite" data-testid="amount-due">{rp(due)}</div>
             </div>
             <div className="meth" role="group" aria-label="Metode bayar">
-              <button aria-pressed={meth === 'cash'} onClick={() => setMeth('cash')}><Banknote size={18} {...IC} />Tunai<small>Hitung kembalian</small></button>
-              <button aria-pressed={meth === 'qris'} onClick={() => setMeth('qris')}><QrCode size={18} {...IC} />QRIS<small>{gw ? (gw.sandbox ? 'Sandbox lokal' : 'Gateway') : 'Belum terhubung'}</small></button>
+              <button aria-pressed={meth === 'cash' || offline} onClick={() => setMeth('cash')}><Banknote size={18} {...IC} />Tunai<small>{offline ? 'Disimpan offline' : 'Hitung kembalian'}</small></button>
+              <button aria-pressed={meth === 'qris' && !offline} disabled={offline} onClick={() => setMeth('qris')}><QrCode size={18} {...IC} />QRIS<small>{offline ? 'Butuh koneksi' : gw ? (gw.sandbox ? 'Sandbox lokal' : 'Gateway') : 'Belum terhubung'}</small></button>
               <button disabled aria-disabled="true" style={{ opacity: 0.6 }}><CreditCard size={18} {...IC} />Kartu / EDC<small>Belum terhubung</small></button>
             </div>
-            {meth === 'cash' ? (
+            {offline && (
+              <div className="notice" role="status">
+                <CloudOff size={18} {...IC} />
+                <span>Offline: tunai dicatat di perangkat dengan nomor struk offline, lalu dikirim ke server otomatis saat online. Pembayaran sebagian menunggu koneksi.</span>
+              </div>
+            )}
+            {meth === 'cash' || offline ? (
               <>
                 <div className="tender"><span className="muted">Uang diterima</span><strong className="num" data-testid="tender">{t ? rp(tv) : 'Rp0'}</strong></div>
                 <div className="quick" role="group" aria-label="Nominal cepat">
@@ -345,7 +397,7 @@ function PayModal({ target }: { target: 'cart' | OrderDetail }) {
             )}
             {error && <div className="err" role="alert"><AlertTriangle size={14} {...IC} />{error}</div>}
           </div>
-          {meth === 'cash' ? (
+          {meth === 'cash' || offline ? (
             <div className="keys" role="group" aria-label="Keypad">
               {['1', '2', '3', '4', '5', '6', '7', '8', '9', '000', '0', 'del'].map((k) => (
                 <button key={k} aria-label={k === 'del' ? 'Hapus angka' : k} onClick={() => key(k)}>{k === 'del' ? <Delete size={22} {...IC} style={{ margin: 'auto' }} /> : k}</button>
@@ -420,9 +472,10 @@ function ReceiptModal({ order, change }: { order: OrderDetail; change: number | 
   const [fl, ft] = FULFILLMENT_LABEL[order.fulfillmentStatus];
   const tone = (t: string) => (t === 'success' ? 'b-ok' : t === 'warning' ? 'b-warn' : t === 'danger' ? 'b-bad' : t === 'info' ? 'b-info' : 'b-neu');
   const lastCash = [...order.payments].reverse().find((p) => p.method === 'cash' && p.status === 'succeeded');
+  const pendingOffline = order.offline?.pending ? order.offline : null;
   return (
     <Modal
-      title={`Pembayaran tercatat · ${orderNo(order.number)}`}
+      title={pendingOffline ? `Struk offline · ${pendingOffline.ref}` : `Pembayaran tercatat · ${orderNo(order.number)}`}
       onClose={() => x.setModal(null)}
       foot={
         <>
@@ -440,7 +493,11 @@ function ReceiptModal({ order, change }: { order: OrderDetail; change: number | 
         <div className="ledger" style={{ fontSize: 14 }}>
           <div><span className="lk">Total</span><span className="num">{rp(order.total)}</span></div>
           {lastCash && <div><span className="lk">Tunai diterima</span><span className="num">{rp(lastCash.tendered ?? lastCash.amount)}</span></div>}
-          <div><span className="lk">Kode pesanan</span><span className="num" style={{ fontFamily: 'var(--font-display)', fontWeight: 700, letterSpacing: '.08em' }}>{order.code}</span></div>
+          {pendingOffline ? (
+            <div><span className="lk">Nomor struk offline</span><span className="num" data-testid="offline-ref" style={{ fontFamily: 'var(--font-display)', fontWeight: 700, letterSpacing: '.08em' }}>{pendingOffline.ref}</span></div>
+          ) : (
+            <div><span className="lk">Kode pesanan</span><span className="num" style={{ fontFamily: 'var(--font-display)', fontWeight: 700, letterSpacing: '.08em' }}>{order.code}</span></div>
+          )}
           {order.promoDiscount ? <div className="neg"><span>Hemat promo, voucher & poin</span><span className="num">−{rp(order.promoDiscount)}</span></div> : null}
         </div>
         {order.customer && (
@@ -452,7 +509,11 @@ function ReceiptModal({ order, change }: { order: OrderDetail; change: number | 
         )}
         <div className="stat">
           <div><small>Status pembayaran</small><span className={`badge ${tone(pt)}`}><i />{pl}</span><small>{order.payments.filter((p) => p.status === 'succeeded').map((p) => METHOD_LABEL[p.method]).join(' + ')}</small></div>
-          <div><small>Status pesanan</small><span className={`badge b-sq ${tone(ft)}`}><i />{fl}</span><small>{ORDER_TYPE_LABEL[order.type]}{order.tableLabel ? ` · Meja ${order.tableLabel}` : ''}{order.sentToKitchenAt ? ' · masuk antrean dapur' : ''}</small></div>
+          {pendingOffline ? (
+            <div><small>Status pesanan</small><span className="badge b-sq b-warn"><i />Tersimpan di perangkat</span><small>{ORDER_TYPE_LABEL[order.type]}{order.tableLabel ? ` · Meja ${order.tableLabel}` : ''} · dikirim ke server saat online</small></div>
+          ) : (
+            <div><small>Status pesanan</small><span className={`badge b-sq ${tone(ft)}`}><i />{fl}</span><small>{ORDER_TYPE_LABEL[order.type]}{order.tableLabel ? ` · Meja ${order.tableLabel}` : ''}{order.sentToKitchenAt ? ' · masuk antrean dapur' : ''}</small></div>
+          )}
         </div>
       </div>
       {print && createPortal(<PrintSlip order={order} kind={print} tenant={x.dev.tenant.name} cashier={x.operator.name} stations={stations} />, document.body)}
@@ -482,7 +543,12 @@ export function PrintSlip({ order, kind, tenant, cashier, stations }: { order: O
         {kind === 'receipt' && order.pricing.receiptHeader && <div>{order.pricing.receiptHeader}</div>}
       </div>
       <div className="ps-hr" />
-      <div className="ps-row"><span>No.</span><b>{orderNo(order.number)}</b></div>
+      {order.offline?.pending ? (
+        <div className="ps-row"><span>No. offline</span><b>{order.offline.ref}</b></div>
+      ) : (
+        <div className="ps-row"><span>No.</span><b>{orderNo(order.number)}</b></div>
+      )}
+      {order.offline?.ref && !order.offline.pending && <div className="ps-row"><span>Ref. offline</span><span>{order.offline.ref}</span></div>}
       <div className="ps-row"><span>{ORDER_TYPE_LABEL[order.type]}{order.tableLabel ? ` · Meja ${order.tableLabel}` : ''}</span><span>{when}</span></div>
       {order.customer ? (
         <div className="ps-row"><span>Member</span><span>{order.customer.name}{order.customer.tier ? ` · ${order.customer.tier}` : ''}</span></div>
@@ -517,7 +583,7 @@ export function PrintSlip({ order, kind, tenant, cashier, stations }: { order: O
           <div className="ps-row"><span>Status</span><span>{PAYMENT_LABEL[order.paymentStatus][0]}</span></div>
           {order.customer && order.paymentStatus === 'paid' ? <div className="ps-row"><span>Saldo poin</span><span>{order.customer.points}</span></div> : null}
           <div className="ps-hr" />
-          <div className="ps-c">Kode pesanan {order.code}</div>
+          {order.offline?.pending ? <div className="ps-c">Transaksi offline · nomor pesanan diberikan saat tersinkron</div> : <div className="ps-c">Kode pesanan {order.code}</div>}
           {order.pricing.receiptFooter && <div className="ps-c">{order.pricing.receiptFooter}</div>}
         </>
       )}
@@ -543,7 +609,7 @@ function KitchenTickets({ order, stations }: { order: OrderDetail; stations: Map
       {list.map(([sid, its], n) => (
         <div className="ps-ticket" key={sid || 'none'}>
           <div className="ps-st">{(stations.get(sid) ?? (sid ? 'Stasiun' : 'Dapur')).toUpperCase()}{list.length > 1 ? ` · ${n + 1}/${list.length}` : ''}</div>
-          <div className="ps-row ps-big"><b>{orderNo(order.number)}</b><b>{order.tableLabel ? `MEJA ${order.tableLabel}` : ORDER_TYPE_LABEL[order.type].toUpperCase()}</b></div>
+          <div className="ps-row ps-big"><b>{order.offline?.pending ? order.offline.ref : orderNo(order.number)}</b><b>{order.tableLabel ? `MEJA ${order.tableLabel}` : ORDER_TYPE_LABEL[order.type].toUpperCase()}</b></div>
           <div className="ps-row"><span>{order.customerName ?? ''}{order.channel === 'self_order' ? ' · QR' : ''}</span><span>{when}</span></div>
           <div className="ps-hr" />
           {its.map((i) => (
@@ -555,7 +621,7 @@ function KitchenTickets({ order, stations }: { order: OrderDetail; stations: Map
           ))}
           {order.note && <><div className="ps-hr" /><div className="ps-sub">Catatan: {order.note}</div></>}
           <div className="ps-hr" />
-          <div className="ps-c">{order.code}</div>
+          <div className="ps-c">{order.offline?.pending ? 'OFFLINE' : order.code}</div>
         </div>
       ))}
     </div>

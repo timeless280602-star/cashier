@@ -9,6 +9,7 @@ import { clockAt, priceOrder, resolveSelection } from '@tenant-os/domain';
 import { DbService } from '../src/infra/db.service';
 import { FinancePoster } from '../src/modules/finance/journal.service';
 import { Client, createApp, inviteAndAccept, registerOwner } from './helpers';
+import { TEST_ENV } from './env';
 
 let app: INestApplication;
 beforeAll(async () => {
@@ -237,6 +238,25 @@ describe('offline cash sales', () => {
     const [o] = await rows(s.o.tenantId, [offline.clientRef]);
     expect(o!.payments).toHaveLength(1);
     expect(o!.paymentStatus).toBe('paid');
+  });
+
+  it('a payment the server took while the till lost the answer: the offline receipt finds that order, nothing is paid twice', async () => {
+    const s = await shop();
+    const cart = [{ productId: s.ids.croissant, qty: 1 }];
+    const offline = sale(s, cart);
+    const o = await s.pos.post('/orders', { clientRef: offline.clientRef, type: 'takeaway', lines: cart.map((l) => ({ ...l, optionIds: [] })), expectedTotal: offline.expectedTotal });
+    const paid = await s.pos.agent
+      .post(`/api/v1/orders/${o.body.id}/payments`)
+      .set('Origin', TEST_ENV.WEB_ORIGIN)
+      .set('Idempotency-Key', offline.payment.idempotencyKey)
+      .send({ method: 'cash', amount: offline.payment.tendered });
+    expect(paid.status).toBe(201);
+    const r = await s.pos.post('/pos/sync', { sales: [offline] });
+    expect(r.body.results[0]).toMatchObject({ status: 'exists', orderId: o.body.id });
+    const [row] = await rows(s.o.tenantId, [offline.clientRef]);
+    expect(row!.payments).toHaveLength(1);
+    expect(row!.offlineRef).toBe(offline.localRef);
+    expect((await s.o.c.get(`/orders?q=${offline.localRef}`)).body.items.map((x: any) => x.id)).toEqual([o.body.id]);
   });
 
   it('keeps the promotions the till applied; a promotion ended while offline is flagged', async () => {

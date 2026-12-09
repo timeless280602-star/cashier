@@ -23,6 +23,13 @@ export class OfflineSyncController {
     private readonly limiter: RateLimiter,
   ) {}
 
+  /** Reachability probe for tills that went offline (and the server clock, to warn about a wrong device clock). */
+  @Public()
+  @Get('pos/ping')
+  ping() {
+    return { ok: true, serverTime: new Date().toISOString() };
+  }
+
   /**
    * The till's queue of cash sales made while offline. Authenticated by the device cookie, not the staff session:
    * a session may have expired during a long outage, and who sold each sale (PIN checked on the till) travels with it.

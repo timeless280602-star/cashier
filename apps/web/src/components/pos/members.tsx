@@ -65,7 +65,7 @@ export function MemberBar() {
       ) : null}
       <div className="mbr-acts">
         {!m && (
-          <button className="btn sm" onClick={() => x.setModal({ k: 'member' })}>
+          <button className="btn sm" onClick={() => x.setModal({ k: 'member' })} disabled={!x.online} title={x.online ? undefined : 'Member butuh koneksi'}>
             <UserRound size={16} {...IC} />
             Member
           </button>
@@ -95,7 +95,7 @@ export function MemberBar() {
           </span>
         ) : (
           !voucher && (
-            <button className="btn sm" onClick={() => setVoucher(true)} disabled={!c.lines.length}>
+            <button className="btn sm" onClick={() => setVoucher(true)} disabled={!c.lines.length || !x.online} title={x.online ? undefined : 'Voucher butuh koneksi'}>
               <Ticket size={16} {...IC} />
               Voucher
             </button>

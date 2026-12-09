@@ -1,6 +1,7 @@
 'use client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ReceiptText } from 'lucide-react';
+import { CloudOff, ReceiptText, TriangleAlert } from 'lucide-react';
+import { OFFLINE_FLAG_HELP, OFFLINE_FLAG_LABEL } from '@tenant-os/contracts';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -30,7 +31,7 @@ function Orders() {
   const sp = useSearchParams();
   const outlets = me.data?.tenant?.outlets ?? [];
   const [page, setPage] = useState(1);
-  const [f, setF] = useState({ q: '', outletId: '', paymentStatus: '', fulfillmentStatus: '', from: '', to: '' });
+  const [f, setF] = useState({ q: '', outletId: '', paymentStatus: '', fulfillmentStatus: '', from: '', to: '', offline: sp.get('offline') ?? '' });
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => { setF({ ...f, [k]: e.target.value }); setPage(1); };
   const list = useQuery({
     queryKey: ['orders', page, f],
@@ -39,10 +40,23 @@ function Orders() {
   });
   const [open, setOpen] = useState<string | null>(sp.get('id'));
   const filtered = Object.values(f).some(Boolean);
+  // Phase 8: offline cash sales the server flagged (price changed, sold out, late...) wait for a manager
+  const review = useQuery({
+    queryKey: ['offline-review'],
+    queryFn: () => api.get<{ total: number }>('/sales/offline-review'),
+    enabled: can(me.data, 'sales.review'),
+  });
 
   return (
     <>
       <PageHeader title="Pesanan" description="Semua pesanan dari kasir dan self-order. Buka pesanan untuk melihat rincian, pembayaran, refund dan pembatalan." />
+      {review.data && review.data.total > 0 && f.offline !== 'flagged' && (
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-warning/40 bg-warning-bg px-4 py-3 text-sm text-warning-text" role="status">
+          <TriangleAlert className="h-4 w-4 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1"><b>{review.data.total} transaksi offline perlu ditinjau.</b> Kasir mencatatnya saat koneksi putus, dan server menemukan sesuatu yang berbeda (harga, stok, promo, izin).</span>
+          <Button size="sm" variant="secondary" onClick={() => { setF({ ...f, offline: 'flagged' }); setPage(1); }}>Tampilkan</Button>
+        </div>
+      )}
       <Card>
         <div className="flex flex-wrap gap-3 border-b border-border p-4">
           <Input placeholder="Cari #nomor, kode atau nama" className="max-w-[260px]" value={f.q} onChange={set('q')} aria-label="Cari pesanan" />
@@ -59,6 +73,11 @@ function Orders() {
           <Select className="w-48" value={f.fulfillmentStatus} onChange={set('fulfillmentStatus')} aria-label="Filter status pesanan">
             <option value="">Semua status</option>
             {Object.entries(FULFILLMENT_LABEL).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}
+          </Select>
+          <Select className="w-52" value={f.offline} onChange={set('offline')} aria-label="Filter transaksi offline">
+            <option value="">Semua sumber</option>
+            <option value="synced">Transaksi offline</option>
+            <option value="flagged">Offline perlu ditinjau</option>
           </Select>
           <Input type="date" className="w-40" value={f.from} onChange={set('from')} aria-label="Dari tanggal" />
           <Input type="date" className="w-40" value={f.to} onChange={set('to')} aria-label="Sampai tanggal" />
@@ -92,6 +111,12 @@ function Orders() {
                       <p className="text-xs text-muted">
                         {[outlets.length > 1 ? o.outlet.code : null, ORDER_TYPE_LABEL[o.type], o.tableLabel && `Meja ${o.tableLabel}`, o.customerName].filter(Boolean).join(' · ')}
                       </p>
+                      {o.offlineRef && (
+                        <p className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 text-xs text-muted"><CloudOff className="h-3 w-3" aria-hidden />Offline <span className="font-mono">{o.offlineRef}</span></span>
+                          {o.syncFlags?.length ? <Badge tone={o.syncReviewed ? 'neutral' : 'warning'}>{o.syncReviewed ? 'Sudah ditinjau' : 'Perlu ditinjau'}</Badge> : null}
+                        </p>
+                      )}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap tabular-nums text-muted">{time(o.createdAt)}</td>
                     <td className="max-w-[260px] truncate px-4 py-3 text-muted">{o.itemSummary}</td>
@@ -192,6 +217,7 @@ function OrderDialog({ id, onClose }: { id: string; onClose: () => void }) {
             {d.customerName && <Badge>{d.customerName}</Badge>}
           </div>
           {d.cancelReason && <p className="rounded-md border border-border bg-surface-2 p-3 text-muted">Dibatalkan: {d.cancelReason}</p>}
+          {d.offline && <OfflinePanel order={d} />}
 
           <table className="w-full">
             <tbody className="divide-y divide-border">
@@ -328,5 +354,64 @@ function CostSummary({ d, cogs }: { d: OrderDetail; cogs: NonNullable<OrderDetai
       {missing > 0 && <p className="mt-2 text-xs font-semibold text-warning-text">{missing} item belum punya resep, jadi HPP belum lengkap dan margin terlihat lebih tinggi.</p>}
       <p className="mt-2 text-xs text-muted">Perkiraan memakai resep dan HPP rata-rata saat pesanan dibuat; aktual saat stok benar-benar keluar.</p>
     </div>
+  );
+}
+
+/** Phase 8: where an offline sale came from, what the server flagged, and the manager's review. */
+function OfflinePanel({ order }: { order: OrderDetail }) {
+  const me = useMe();
+  const qc = useQueryClient();
+  const off = order.offline!;
+  const info = off.info ?? {};
+  const flags = off.flags ?? [];
+  const [note, setNote] = useState('');
+  const reviewM = useMutation({
+    mutationFn: () => api.post(`/orders/${order.id}/offline-review`, { note: note.trim() || null }),
+    onSuccess: () => {
+      toast.success('Ditandai sudah ditinjau');
+      qc.invalidateQueries({ queryKey: ['order', order.id] });
+      qc.invalidateQueries({ queryKey: ['orders'] });
+      qc.invalidateQueries({ queryKey: ['offline-review'] });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const when = info.occurredAt ? time(info.occurredAt) : time(order.createdAt);
+  return (
+    <section className="rounded-md border border-border bg-surface-2 p-3" aria-label="Transaksi offline">
+      <p className="flex flex-wrap items-center gap-2 font-semibold">
+        <CloudOff className="h-4 w-4" aria-hidden />
+        Transaksi offline <span className="font-mono text-xs font-normal text-muted">struk {off.ref}</span>
+      </p>
+      <p className="mt-1 text-muted">
+        {info.recordedOnline
+          ? `Sudah tercatat online; kasir tidak menerima jawabannya dan mencetak struk offline (${when}).`
+          : `Terjadi ${when}${info.device ? ` di ${info.device}` : ''}${info.operator ? ` oleh ${info.operator}` : ''}, tersinkron ${off.syncedAt ? time(off.syncedAt) : '-'}${info.lateSync ? ' (terlambat, tidak tampil di layar dapur)' : ''}.`}
+      </p>
+      {flags.length > 0 && (
+        <ul className="mt-3 space-y-2">
+          {flags.map((fl) => (
+            <li key={fl} className="flex items-start gap-2">
+              <span className="shrink-0"><Badge tone="warning">{OFFLINE_FLAG_LABEL[fl]}</Badge></span>
+              <span className="text-muted">{OFFLINE_FLAG_HELP[fl]}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {flags.length > 0 &&
+        (off.reviewedAt ? (
+          <p className="mt-3 text-muted">Ditinjau {time(off.reviewedAt)}{info.reviewNote ? `: “${info.reviewNote}”` : ''}</p>
+        ) : can(me.data, 'sales.review') ? (
+          <div className="mt-3 flex flex-wrap items-end gap-2">
+            <div className="min-w-[220px] flex-1">
+              <Field label="Catatan tinjauan (opsional)" htmlFor="offline-review-note">
+                <Input id="offline-review-note" value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} placeholder="mis. harga lama, sudah dikonfirmasi kasir" />
+              </Field>
+            </div>
+            <Button variant="secondary" loading={reviewM.isPending} onClick={() => reviewM.mutate()}>Tandai sudah ditinjau</Button>
+          </div>
+        ) : (
+          <p className="mt-3 text-muted">Menunggu ditinjau manager.</p>
+        ))}
+    </section>
   );
 }

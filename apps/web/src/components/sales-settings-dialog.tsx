@@ -17,6 +17,7 @@ type Form = {
   serviceEnabled: boolean; serviceRate: string; serviceOrderTypes: OrderType[];
   kitchenTrigger: 'on_paid' | 'on_create'; stockTrigger: 'on_paid' | 'on_prepare'; receiptHeader: string; receiptFooter: string;
   selfOrderEnabled: boolean; selfOrderExpiryMin: string; selfOrderTakeaway: boolean;
+  offlineCashEnabled: boolean; offlineMaxHours: string;
 };
 const toBp = (s: string) => Math.round(parseFloat(s.replace(',', '.') || '0') * 100);
 const fromBp = (bp: number) => String(bp / 100).replace('.', ',');
@@ -44,6 +45,7 @@ export function SalesSettingsDialog({ outlet, onClose }: { outlet: { id: string;
         serviceEnabled: s.serviceEnabled, serviceRate: fromBp(s.serviceRateBp), serviceOrderTypes: s.serviceOrderTypes,
         kitchenTrigger: s.kitchenTrigger, stockTrigger: s.stockTrigger ?? 'on_paid', receiptHeader: s.receiptHeader ?? '', receiptFooter: s.receiptFooter ?? '',
         selfOrderEnabled: s.selfOrderEnabled, selfOrderExpiryMin: String(s.selfOrderExpiryMin), selfOrderTakeaway: s.selfOrderTakeaway,
+        offlineCashEnabled: s.offlineCashEnabled ?? true, offlineMaxHours: String(s.offlineMaxHours ?? 72),
       });
   }, [q.data, f]);
 
@@ -52,6 +54,7 @@ export function SalesSettingsDialog({ outlet, onClose }: { outlet: { id: string;
     serviceEnabled: f.serviceEnabled, serviceRateBp: toBp(f.serviceRate), serviceOrderTypes: f.serviceOrderTypes,
     kitchenTrigger: f.kitchenTrigger, stockTrigger: f.stockTrigger, receiptHeader: f.receiptHeader.trim() || null, receiptFooter: f.receiptFooter.trim() || null,
     selfOrderEnabled: f.selfOrderEnabled, selfOrderExpiryMin: parseInt(f.selfOrderExpiryMin || '0', 10), selfOrderTakeaway: f.selfOrderTakeaway,
+    offlineCashEnabled: f.offlineCashEnabled, offlineMaxHours: parseInt(f.offlineMaxHours || '0', 10),
   };
   const save = useMutation({
     mutationFn: () => api.put(`/outlets/${outlet.id}/sales-settings`, body),
@@ -151,6 +154,21 @@ export function SalesSettingsDialog({ outlet, onClose }: { outlet: { id: string;
                   <Check checked={f.selfOrderTakeaway} onChange={(v) => upd({ selfOrderTakeaway: v })}>QR konter juga menerima bawa pulang</Check>
                 </div>
               </div>
+            )}
+          </fieldset>
+          <fieldset className="space-y-3 border-t border-border pt-4">
+            <Check checked={f.offlineCashEnabled} onChange={(v) => upd({ offlineCashEnabled: v })}>
+              Kasir tetap menerima tunai saat offline <span className="text-muted">(disimpan di perangkat, dikirim otomatis saat online)</span>
+            </Check>
+            {f.offlineCashEnabled && (
+              <Field
+                label="Tandai bila tersinkron lebih dari (jam)"
+                htmlFor="ss-oh"
+                error={errs.fields.offlineMaxHours}
+                hint="Transaksi offline yang baru masuk server setelah ini diberi tanda untuk ditinjau manager (1–720)."
+              >
+                <Input id="ss-oh" className="max-w-[120px]" inputMode="numeric" value={f.offlineMaxHours} onChange={(e) => upd({ offlineMaxHours: e.target.value.replace(/\D/g, '').slice(0, 3) })} />
+              </Field>
             )}
           </fieldset>
           <fieldset className="space-y-3 border-t border-border pt-4">

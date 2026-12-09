@@ -1,3 +1,4 @@
+import type { OfflineFlag } from '@tenant-os/contracts';
 import { formatRupiah, type ModifierGroupDef, type OrderType, type PricingSettings, type PromoRule } from '@tenant-os/domain';
 
 export const rp = formatRupiah;
@@ -21,6 +22,9 @@ export interface OutletSettings extends PricingSettings {
   selfOrderEnabled: boolean;
   selfOrderExpiryMin: number;
   selfOrderTakeaway: boolean;
+  /** Phase 8: cash sales while offline, and after how many hours a late one is flagged */
+  offlineCashEnabled: boolean;
+  offlineMaxHours: number;
   isDefault: boolean;
 }
 export interface PosMenu {
@@ -32,6 +36,9 @@ export interface PosMenu {
   /** automatic promotions that can apply at this till (voucher-only ones come from a voucher check) */
   promotions: PromoRule[];
   loyalty: { enabled: boolean; earnPer: number };
+  /** Phase 8: loaded from the device's copy because the server could not be reached */
+  cached?: boolean;
+  savedAt?: number;
 }
 
 /** A promotion or a points reward taken off an order. */
@@ -136,6 +143,18 @@ export interface OrderDetail {
   refunds: { id: string; amount: number; method: string; reason: string; createdAt: string }[];
   /** back office only (people who can read stock): cost of goods from the recipes in force when ordered */
   cogs?: { estimate: number; actual: number | null; lines: { id: string; costEstimate: number | null; cost: number | null; consumedAt: string | null }[] };
+  /** Phase 8: a cash sale made while offline (pending: still on the till, not yet on the server) */
+  offline?: OfflineInfo | null;
+}
+export interface OfflineInfo {
+  ref: string | null;
+  pending?: boolean;
+  operator?: string;
+  syncedAt?: string;
+  flags?: OfflineFlag[];
+  info?: { occurredAt?: string; device?: string; operator?: string; lateSync?: boolean; settledOnly?: boolean; recordedOnline?: boolean; deviceClock?: string; reviewNote?: string | null; deviceSettings?: Record<string, unknown> } | null;
+  reviewedAt?: string | null;
+  reviewedBy?: string | null;
 }
 export interface OrderListItem {
   id: string;
@@ -154,6 +173,9 @@ export interface OrderListItem {
   refundedTotal: number;
   itemSummary: string;
   createdAt: string;
+  offlineRef?: string | null;
+  syncFlags?: OfflineFlag[];
+  syncReviewed?: boolean;
 }
 
 export const ORDER_TYPE_LABEL: Record<OrderType, string> = { dine_in: 'Dine-in', takeaway: 'Takeaway', delivery: 'Delivery', pickup: 'Pickup' };

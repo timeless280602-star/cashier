@@ -26,12 +26,13 @@ export type Modal =
   | { k: 'split'; order: OrderDetail }
   | { k: 'selforders'; code?: string }
   | { k: 'member' }
+  | { k: 'sync' }
   | null;
 
 export interface PosX {
   menu: PosMenu;
   dev: DeviceInfo;
-  operator: { name: string; permissions: string[] };
+  operator: { name: string; permissions: string[]; membershipId: string };
   cart: Cart;
   held: Cart[];
   priced: PricedCart;

@@ -7,6 +7,8 @@ import {
   ChevronDown,
   ChevronRight,
   ClipboardList,
+  CloudOff,
+  CloudUpload,
   Coffee,
   Croissant,
   CupSoda,
@@ -18,6 +20,7 @@ import {
   Plus,
   Minus,
   Receipt,
+  RefreshCw,
   Search,
   ShoppingBag,
   Store,
@@ -34,11 +37,14 @@ import {
   QrCode,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { api, ApiError } from '@/lib/api';
+import { api, ApiError, isNetworkError } from '@/lib/api';
+import { cacheGet, cachePut } from '@/lib/offline/idb';
+import { useReachable } from '@/lib/offline/net';
+import { useSync } from '@/lib/offline/outbox';
 import { mediaUrl, ORDER_TYPE_LABEL, pctLabel, rp, type MenuProduct, type OrderDetail, type PosMenu } from '@/lib/sales';
-import { discountLabel, edited, emptyCart, lineFor, lineGross, loadStash, priceCart, sameLine, saveStash, type Cart, type CartLine } from './cart';
+import { discountLabel, edited, emptyCart, lineFor, lineGross, loadStash, offlineIssue, priceCart, sameLine, saveStash, type Cart, type CartLine } from './cart';
 import { PosContext, usePos, type Approver, type DeviceInfo, type Modal, type PosX } from './context';
 import { Dialogs, DiscountEditor } from './dialogs';
 import { FloorPane, TableInspector } from './floor';
@@ -49,9 +55,40 @@ import { chime, useScanWedge, useSelfOrderQueue } from './selforder';
 
 const IC = { strokeWidth: 1.75, 'aria-hidden': true } as const;
 
-export function Workstation({ dev, operator, onLock }: { dev: DeviceInfo; operator: { name: string; permissions: string[] }; onLock: () => void }) {
+/** Who is selling: the signed-in staff member (online session, or the offline PIN check). */
+export interface Operator {
+  name: string;
+  permissions: string[];
+  membershipId: string;
+}
+
+/** The menu from the server, kept on the device; offline the till sells from the last copy it saw. */
+async function loadMenu(deviceId: string): Promise<PosMenu> {
+  const key = `menu:${deviceId}`;
+  try {
+    const m = await api.get<PosMenu>('/pos/menu');
+    await cachePut(key, { ...m, savedAt: Date.now() });
+    return m;
+  } catch (e) {
+    if (isNetworkError(e)) {
+      const c = await cacheGet<PosMenu>(key);
+      if (c) return { ...c, cached: true };
+      throw new ApiError(0, 'NETWORK', 'Menu belum pernah tersimpan di perangkat ini. Sambungkan ke internet sekali untuk memuatnya.');
+    }
+    throw e;
+  }
+}
+
+export function Workstation({ dev, operator, onLock }: { dev: DeviceInfo; operator: Operator; onLock: () => void }) {
   const qc = useQueryClient();
-  const menuQ = useQuery({ queryKey: ['pos-menu'], queryFn: () => api.get<PosMenu>('/pos/menu'), staleTime: 60_000 });
+  const online = useReachable();
+  const menuQ = useQuery({ queryKey: ['pos-menu'], queryFn: () => loadMenu(dev.device.id), staleTime: 60_000, networkMode: 'always' });
+  // back online: prices, sold-out flags and promotions may have changed while the live updates could not arrive
+  const wasOnline = useRef(online);
+  useEffect(() => {
+    if (online && (!wasOnline.current || menuQ.data?.cached)) qc.invalidateQueries({ queryKey: ['pos-menu'] });
+    wasOnline.current = online;
+  }, [online, menuQ.data?.cached, qc]);
   if (menuQ.isLoading) return <div className="pos grid place-items-center"><p className="muted">Memuat menu…</p></div>;
   if (menuQ.error || !menuQ.data)
     return (
@@ -67,14 +104,14 @@ export function Workstation({ dev, operator, onLock }: { dev: DeviceInfo; operat
   return <Station menu={menuQ.data} dev={dev} operator={operator} onLock={onLock} refreshMenu={() => qc.invalidateQueries({ queryKey: ['pos-menu'] })} />;
 }
 
-function Station({ menu, dev, operator, onLock, refreshMenu }: { menu: PosMenu; dev: DeviceInfo; operator: { name: string; permissions: string[] }; onLock: () => void; refreshMenu: () => void }) {
+function Station({ menu, dev, operator, onLock, refreshMenu }: { menu: PosMenu; dev: DeviceInfo; operator: Operator; onLock: () => void; refreshMenu: () => void }) {
   const [cart, setCartState] = useState<Cart>(() => emptyCart());
   const [held, setHeld] = useState<Cart[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [sel, setSel] = useState<string | null>(null);
   const [modal, setModal] = useState<Modal>(null);
   const [sheet, setSheet] = useState(false);
-  const [online, setOnline] = useState(true);
+  const online = useReachable();
   const [approval, setApproval] = useState<PosX['approval']>(null);
   const [view, setView] = useState<'menu' | 'floor'>('menu');
   const [tableSel, setTableSel] = useState<string | null>(null);
@@ -110,16 +147,11 @@ function Station({ menu, dev, operator, onLock, refreshMenu }: { menu: PosMenu; 
   useEffect(() => {
     if (loaded) saveStash(dev.device.id, { current: cart, held });
   }, [cart, held, loaded, dev.device.id]);
+
+  // the table floor reads open bills from the server: back to the menu when the connection goes
   useEffect(() => {
-    const up = () => setOnline(navigator.onLine);
-    up();
-    window.addEventListener('online', up);
-    window.addEventListener('offline', up);
-    return () => {
-      window.removeEventListener('online', up);
-      window.removeEventListener('offline', up);
-    };
-  }, []);
+    if (!online && view === 'floor') setView('menu');
+  }, [online, view]);
 
   const productById = useMemo(() => new Map(menu.products.map((p) => [p.id, p])), [menu.products]);
   // time-boxed promotions (happy hour) start and stop while a cart is open: re-price every minute
@@ -336,28 +368,55 @@ function AppRail({ onLock }: { onLock: () => void }) {
     refetchInterval: 30_000,
   });
   const queue = useSelfOrderQueue();
+  const sync = useSync();
   const initials = x.operator.name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+  const off = !x.online;
+  const needsNet = off ? { disabled: true, title: 'Butuh koneksi ke server' } : {};
   return (
     <nav className="apprail" aria-label="Navigasi kasir">
       <div className="lg" title="TENANT OS">TO</div>
       <button className="nav" aria-current={x.view === 'menu' ? 'page' : undefined} onClick={() => x.setView('menu')}><Monitor size={20} {...IC} />Kasir</button>
-      <button className="nav" aria-current={x.view === 'floor' ? 'page' : undefined} onClick={() => x.setView('floor')}><Armchair size={20} {...IC} />Meja</button>
-      <button className="nav" onClick={() => x.setModal({ k: 'orders' })}>
+      <button className="nav" aria-current={x.view === 'floor' ? 'page' : undefined} onClick={() => x.setView('floor')} {...needsNet}><Armchair size={20} {...IC} />Meja</button>
+      <button className="nav" onClick={() => x.setModal({ k: 'orders' })} {...needsNet}>
         <ClipboardList size={20} {...IC} />Pesanan{open.data?.total ? <b className="num">{open.data.total}</b> : null}
       </button>
       {(x.menu.settings.selfOrderEnabled || !!queue.data?.items.length) && (
-        <button className="nav" onClick={() => x.setModal({ k: 'selforders' })} aria-label={`Self-order, ${queue.data?.items.length ?? 0} menunggu bayar`}>
+        <button className="nav" onClick={() => x.setModal({ k: 'selforders' })} aria-label={`Self-order, ${queue.data?.items.length ?? 0} menunggu bayar`} {...needsNet}>
           <QrCode size={20} {...IC} />Self-order{queue.data?.items.length ? <b className="num so-b">{queue.data.items.length}</b> : null}
         </button>
       )}
       <button className="nav" onClick={() => x.setModal({ k: 'held' })}>
         <Pause size={20} {...IC} />Tahan{x.held.length ? <b className="num">{x.held.length}</b> : null}
       </button>
-      <button className="nav" onClick={() => x.setModal({ k: 'stock' })}><PackageX size={20} {...IC} />Stok menu</button>
+      <button className="nav" onClick={() => x.setModal({ k: 'stock' })} {...needsNet}><PackageX size={20} {...IC} />Stok menu</button>
+      {(off || sync.pending > 0 || sync.rejected > 0) && (
+        <button className={`nav sync${sync.rejected ? ' bad' : ''}`} onClick={() => x.setModal({ k: 'sync' })} aria-label={`Sinkron: ${sync.pending} menunggu${sync.rejected ? `, ${sync.rejected} ditolak` : ''}`} data-testid="sync-nav">
+          {sync.syncing ? <RefreshCw size={20} {...IC} className="spin" /> : off ? <CloudOff size={20} {...IC} /> : <CloudUpload size={20} {...IC} />}Sinkron
+          {sync.pending + sync.rejected ? <b className="num">{sync.pending + sync.rejected}</b> : null}
+        </button>
+      )}
       <div className="sp" />
       <button className="nav" onClick={onLock} aria-label="Kunci layar"><Lock size={20} {...IC} />Kunci</button>
       <div className="op" title={x.operator.name}>{initials}</div>
     </nav>
+  );
+}
+
+/** Connection and sync state in the station strip: green online, amber offline with the age of the menu copy. */
+function NetChip() {
+  const x = usePos();
+  const sync = useSync();
+  const age = x.menu.cached && x.menu.savedAt ? new Date(x.menu.savedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : null;
+  if (x.online)
+    return (
+      <span style={{ color: 'var(--ok)' }} data-testid="net-chip">
+        <Wifi size={16} {...IC} />Online{sync.pending ? ` · ${sync.pending} menunggu sinkron` : ''}
+      </span>
+    );
+  return (
+    <span style={{ color: 'var(--warn)' }} data-testid="net-chip" title={age ? `Menu & harga dari salinan pukul ${age}` : undefined}>
+      <WifiOff size={16} {...IC} />Offline{sync.pending ? ` · ${sync.pending} tersimpan` : ''}
+    </span>
   );
 }
 
@@ -381,7 +440,7 @@ function MenuPane() {
           <span><Store size={16} {...IC} />{x.dev.tenant.name} · {x.dev.outlet.name}</span>
           <span className="hide-md"><Monitor size={16} {...IC} />{x.dev.device.name}</span>
           <span><User size={16} {...IC} />{x.operator.name}</span>
-          <span style={{ color: x.online ? 'var(--ok)' : 'var(--warn)' }}>{x.online ? <Wifi size={16} {...IC} /> : <WifiOff size={16} {...IC} />}{x.online ? 'Online' : 'Offline'}</span>
+          <NetChip />
         </div>
         <div className="right">
           <span className="dm" title={s.isDefault ? 'Tarif bawaan sistem; atur di Outlet → Pajak & service' : 'Diatur di Outlet → Pajak & service'}>
@@ -545,7 +604,14 @@ function OrderRail() {
         </div>
         <MemberBar />
       </div>
-      {!x.online && <div className="offl"><AlertTriangle size={14} {...IC} />Offline: pesanan tersimpan di perangkat. Pembayaran menunggu koneksi kembali.</div>}
+      {!x.online && (
+        <div className="offl" role="status" data-testid="offline-banner">
+          <CloudOff size={14} {...IC} />
+          <span>
+            <b>Offline.</b> Tunai tetap bisa: transaksi disimpan di perangkat dan dikirim otomatis saat online. QRIS, member, voucher, meja dan pesanan QR menunggu koneksi.
+          </span>
+        </div>
+      )}
       <div className="lines">
         {c.lines.length ? c.lines.map((l, i) => <LineRow key={l.id} l={l} i={i} />) : (
           <div className="empty" style={{ height: '100%' }}>
@@ -563,11 +629,12 @@ function OrderRail() {
         <div className="total"><span>Total</span><strong className="num" aria-live="polite" data-testid="cart-total">{x.priced.ok ? rp(x.priced.r.total) : 'Rp0'}</strong></div>
         {!x.priced.ok && c.lines.length ? <div className="err" role="alert"><AlertTriangle size={14} {...IC} />{x.priced.message}</div> : null}
         {x.priced.ok && x.priced.voucherIssue ? <div className="err" role="alert"><AlertTriangle size={14} {...IC} />{x.priced.voucherIssue}</div> : null}
+        {!x.online && c.lines.length && offlineIssue(c, x.menu, x.operator.permissions) ? <div className="err" role="alert"><CloudOff size={14} {...IC} />{offlineIssue(c, x.menu, x.operator.permissions)}</div> : null}
         {c.tableSessionId ? (
           <>
             <div className="acts" style={{ gridTemplateColumns: 'auto auto minmax(0,1fr)' }}>
               <button className="btn" disabled={!c.lines.length} onClick={x.hold}><Pause size={16} {...IC} />Tahan</button>
-              <button className="btn" disabled={!c.lines.length || !x.priced.ok || !!x.priced.voucherIssue || !x.online} onClick={() => x.setModal({ k: 'pay', target: 'cart' })}>Bayar</button>
+              <button className="btn" disabled={!c.lines.length || !x.priced.ok || !!x.priced.voucherIssue || !x.online} title={x.online ? undefined : 'Tagihan meja butuh koneksi'} onClick={() => x.setModal({ k: 'pay', target: 'cart' })}>Bayar</button>
               <SendRound disabled={!c.lines.length || !x.priced.ok || !!x.priced.voucherIssue || !x.online} />
             </div>
             {x.menu.settings.kitchenTrigger === 'on_paid' ? <small className="muted" style={{ fontSize: 12 }}>Aturan outlet: dapur menerima pesanan setelah dibayar.</small> : null}
@@ -575,7 +642,7 @@ function OrderRail() {
         ) : (
           <div className="acts">
             <button className="btn" disabled={!c.lines.length} onClick={x.hold}><Pause size={16} {...IC} />Tahan</button>
-            <button className="btn pri" disabled={!c.lines.length || !x.priced.ok || !!x.priced.voucherIssue || !x.online} onClick={() => x.setModal({ k: 'pay', target: 'cart' })}>
+            <button className="btn pri" disabled={!c.lines.length || !x.priced.ok || !!x.priced.voucherIssue || (!x.online && !!offlineIssue(c, x.menu, x.operator.permissions))} onClick={() => x.setModal({ k: 'pay', target: 'cart' })}>
               Bayar {x.priced.ok && count ? rp(x.priced.r.total) : ''}
             </button>
           </div>

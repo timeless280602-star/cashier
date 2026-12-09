@@ -132,3 +132,16 @@ export function saveStash(deviceId: string, s: Stash) {
     /* storage full or blocked: the cart still lives in memory */
   }
 }
+
+/**
+ * Phase 8: why this cart cannot be paid in cash while offline (null: it can). What needs the server live (a member's
+ * points, a voucher's remaining uses, a table's open bill, a manager's approval) waits for the connection.
+ */
+export function offlineIssue(c: Cart, menu: Pick<PosMenu, 'settings'>, permissions: string[]): string | null {
+  if (menu.settings.offlineCashEnabled === false) return 'Penjualan offline dimatikan untuk outlet ini. Tunggu koneksi kembali.';
+  if (c.member || c.voucher || c.rewardId) return 'Member, voucher dan tukar poin butuh koneksi. Lepas dulu untuk bayar tunai offline.';
+  if (c.tableSessionId) return 'Tagihan meja butuh koneksi. Lepas dari meja atau tunggu online.';
+  if ((c.discount || c.lines.some((l) => l.discount)) && !permissions.includes('sales.discount'))
+    return 'Diskon manual saat offline hanya oleh staf yang punya izin diskon (persetujuan manager butuh koneksi).';
+  return null;
+}

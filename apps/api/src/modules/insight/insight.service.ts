@@ -1030,6 +1030,16 @@ export class InsightService {
   ) {
     const out: { kind: 'up' | 'down' | 'info' | 'warn'; title: string; body: string; href?: string }[] = [];
     const rp = (v: number) => `Rp${Math.abs(v).toLocaleString('id-ID')}`;
+    // Phase 8: offline cash sales the server flagged, whatever the period: someone has to look at them
+    const outletIn = f.outletIds;
+    const flagged = await tx.order.count({ where: { syncReviewedAt: null, NOT: { syncFlags: { isEmpty: true } }, ...(outletIn ? { outletId: { in: outletIn } } : {}) } });
+    if (flagged)
+      out.push({
+        kind: 'warn',
+        title: `${flagged} transaksi offline perlu ditinjau`,
+        body: 'Kasir mencatatnya saat koneksi putus dan server menemukan perbedaan (harga, stok, promo, izin atau waktu). Penjualan sudah masuk laporan; tinjau dan beri catatan di Pesanan.',
+        href: '/app/orders?offline=flagged',
+      });
     const ch = pctChange(x.cur.netSales, x.before.netSales);
     if (ch !== null && Math.abs(ch) >= 5)
       out.push({
