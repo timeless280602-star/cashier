@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { problemMessage, quickTenders, resolveSelection, type Discount } from '@tenant-os/domain';
 import { AlertTriangle, ArrowLeft, Banknote, Check, CloudOff, CreditCard, Delete, Info, Lock, Minus, Play, Plus, Printer, QrCode, Search, X } from 'lucide-react';
 import QRCode from 'qrcode';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { api, ApiError, isNetworkError, qs, reach, type Page } from '@/lib/api';
@@ -83,7 +83,8 @@ export function Modal({ title, onClose, children, foot, wide }: { title: string;
   // the same Modal instance can switch content (loading → loaded): Escape must call the current onClose
   const close = useRef(onClose);
   close.current = onClose;
-  useEffect(() => {
+  // layout effect: Escape works from the first painted frame (fast cashiers, and tests, press it right away)
+  useLayoutEffect(() => {
     const el = ref.current?.querySelector<HTMLElement>('[data-af]') ?? ref.current?.querySelector<HTMLElement>('button');
     el?.focus();
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close.current();

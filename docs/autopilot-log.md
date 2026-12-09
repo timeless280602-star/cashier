@@ -213,3 +213,63 @@ Laporan lengkap: `docs/phase-7-report.md`.
 - HPP perkiraan untuk cakupan sebagian: cukup, atau wajib 100% berbiaya.
 - Prakiraan tanpa kalender libur/Ramadan/acara; laporan terjadwal via email/WhatsApp butuh penyedia pengiriman.
 - Uji dengan data pilot asli (riwayat demo sintetis).
+
+## Phase 8 — Lapangan: offline, printer, laci kas (+ permintaan bara 10 Des: tampilan & tutorial)
+
+Commit: 4c4ac3c, 74c05d2 (offline), cffcbfc (laci API), 7337b8f (printer + laci UI), b0020ee (tampilan, logo, tutorial),
+3516ee0 (PWA, keamanan, backup). Detail: `docs/phase-8-report.md`.
+
+### Improvisasi
+- Sinkron offline "tandai, jangan tolak": harga/promo/stok yang berubah saat offline tetap dicatat dan masuk antrean
+  tinjau (`/app/orders?offline=flagged`); hanya hal yang tidak mungkin benar (produk tak dikenal, total tidak cocok,
+  kunci dipakai ulang) yang ditolak.
+- PIN offline: verifikasi PBKDF2 disimpan di perangkat (14 hari, kunci 5 menit setelah 5 salah), supaya kasir bisa
+  masuk saat internet putus tanpa menyimpan PIN asli.
+- Laci kas opsional per perangkat (tidak pernah menghalangi jualan), hitung per pecahan uang, selisih otomatis ke jurnal
+  (beban/pendapatan lain-lain) dan butuh PIN manajer; laporan laci tercetak.
+- Printer langsung dari browser (WebUSB/Web Serial/Web Bluetooth) dengan encoder ESC/POS sendiri (teks ASCII aman,
+  32/48 kolom); jalur "dialog cetak browser" tetap default. Tes e2e memakai printer serial palsu yang membaca byte.
+- Tampilan per orang (bukan per bisnis): warna aksen bebas RGB disesuaikan otomatis agar kontras teks lolos WCAG AA;
+  ukuran tulisan Kecil/Sedang/Besar juga berlaku di layar kasir dan dapur; disimpan di akun (ikut ke semua perangkat)
+  dan dipasang sebelum halaman tampil (tanpa kedipan warna).
+- Warna bisnis dari logo: palet diambil dari logo saat upload (server) dan di browser; warna brand menjadi tema default
+  semua orang di bisnis itu.
+- Tutorial: menyesuaikan role (langkah untuk menu yang tidak bisa dibuka dilewati), bisa Lewati/Esc, diulang dari menu
+  akun / Pengaturan kasir. Tidak muncul otomatis di browser otomatis (tes) kecuali diminta.
+- Tombol Esc di dialog kasir dipasang sebelum frame pertama (layout effect), ditemukan oleh tes e2e di build produksi.
+
+### Bug ditemukan & diperbaiki
+- Rute `orders/offline-review` bentrok dengan `orders/:id` → dipindah ke `sales/offline-review`.
+- `sum(bigint)` Postgres jadi numeric/Decimal → nilai uang laci salah tipe; di-cast `::bigint`.
+- Izin `pos.drawer`/`cash.manage` tersaring di sesi PIN perangkat → ditambahkan ke daftar izin perangkat.
+- Saat menyisipkan endpoint preferensi, dekorator `@AllowMfaPending` pindah ke endpoint baru: `/auth/me` gagal saat MFA
+  tertunda dan sesi setengah-login bisa menulis preferensi. Diperbaiki + tes regresi.
+- Form pengaturan bisnis mereset warna dari logo setiap kali data dimuat ulang (setelah upload sampul) → reset hanya
+  saat profil tersimpan berubah.
+- Image web produksi tidak menyalin `public/` (service worker, manifest, ikon) → Dockerfile diperbaiki.
+
+### Ditunda (keputusan rilis, kartu keputusan dikirim ke bara)
+- Pusat notifikasi (pesanan baru, stok, pembelian, refund, sinkron gagal) dan load test. Sementara itu sorotan di
+  Ringkasan sudah menampilkan stok menipis dan transaksi offline yang perlu ditinjau.
+
+### Butuh bara / client nanti
+- Coba printer thermal sungguhan (USB di Android/ChromeOS/Linux, Bluetooth BLE, Serial/COM di Windows) dan laci kas.
+- Printer jaringan (LAN, port 9100) belum bisa dari browser; perlu jalur "dialog cetak browser" atau jembatan lokal.
+- Uji offline nyata di outlet: cabut Wi-Fi saat ramai, lalu cek antrean tinjau di back-office.
+
+## Phase 9 — Rilis
+
+### Dikerjakan
+- Tes keamanan otomatis: semua 76 tabel data tenant ber-RLS, role aplikasi tidak bisa membaca hash password, rahasia
+  MFA, atau sesi; tulis dari browser wajib Origin yang benar; header pengaman.
+- Skrip `infra/scripts/init-env.sh` (rahasia acak), `backup.sh` (dump terverifikasi + gambar, rotasi 14 hari),
+  `restore.sh` (konfirmasi, satu transaksi). Restore dilatih: jumlah pesanan, jurnal, tabel RLS dan policy identik.
+- Build produksi web + API, seluruh e2e dijalankan di build produksi (termasuk buka ulang kasir saat offline lewat
+  service worker).
+- Panduan setup VPS pertama kali: `docs/deploy-vps.md`.
+
+### Butuh bara
+- Merge PR #1 → #2 → #3 ke `main`, lalu ikuti `docs/deploy-vps.md` (domain, deploy key, reverse proxy, backup).
+- Uji penerimaan (UAT) dengan data dan perangkat pilot; load test di VPS sungguhan bila diperlukan.
+- Lupa password belum bisa direset sendiri: butuh penyedia email (SMTP, mis. Brevo/Mailgun/SES) untuk tautan reset.
+  Sebelum itu ada, owner sebaiknya menyimpan password di password manager dan mengaktifkan MFA.

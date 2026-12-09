@@ -43,14 +43,13 @@ test('the till reloads offline from the service worker and still sells cash', as
 
   await c.setOffline(true);
   await pos.reload();
-  // the page itself comes from the worker's cache; the menu and the signed-in cashier from the device
-  await expect(pos.getByTestId('net-chip')).toContainText('Offline', { timeout: 20_000 });
+  // the page itself comes from the worker's cache; the server session cannot be checked, so the cashier signs in
+  // offline with the PIN the till verified before (menu from the device copy)
+  await expect(pos.getByRole('heading', { name: 'Siapa yang bertugas?' })).toBeVisible({ timeout: 20_000 });
+  await pos.getByRole('button', { name: /Sekar Ayu/ }).click();
+  for (const d of PIN) await pos.getByRole('button', { name: d, exact: true }).click();
+  await expect(pos.getByTestId('net-chip')).toContainText('Offline');
   const tile = pos.locator('.pos .tile', { hasText: 'Kopi Susu' });
-  if (!(await tile.isVisible())) {
-    // the reload ended the server session view: sign in offline with the PIN
-    await pos.getByRole('button', { name: /Sekar Ayu/ }).click();
-    for (const d of PIN) await pos.getByRole('button', { name: d, exact: true }).click();
-  }
   await pos.getByRole('group', { name: 'Tipe pesanan' }).getByRole('button', { name: 'Takeaway' }).click();
   await tile.click();
   await pos.getByRole('button', { name: 'Bayar Rp22.000' }).click();
