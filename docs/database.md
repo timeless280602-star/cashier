@@ -48,6 +48,16 @@ Table grants are written in migrations, never via default privileges, so a new t
 
 New columns: `order_items.status` (`pending/preparing/ready/cancelled`), `station_id`, `started_at`, `ready_at`; `orders.table_id`, `table_session_id`, `completed_at`; `devices.station_id` (a KDS screen locked to one station). An order's fulfilment (`Ready` when every live item is ready) is derived from its items by `packages/domain` (`deriveFulfillment`).
 
+## Entities (Phase 3b, self-order paid at the cashier)
+
+| Table | Purpose |
+| --- | --- |
+| `self_order_points` | a QR code: one per table (`table_id`) or the outlet's counter (`table_id` null). `token` (≥ 20 chars, random) is what the printed QR carries; rotating a code sets `revoked_at` on the old row. Partial unique indexes allow one live code per table and one live counter code per outlet |
+
+New columns: `orders.customer_phone`, `orders.track_token` (unique, 32 chars, the guest's status page; never the short code), `orders.expires_at` (pay-first outlets only: unpaid self-orders are cancelled after it), `orders.self_order_point_id`; `orders.created_by` is nullable, and `orders_author` requires it for every channel except `self_order`. `orders_self_order_fields` keeps `track_token`/`expires_at` empty on POS orders. `outlet_sales_settings.self_order_enabled`, `self_order_expiry_min` (5–240, default 15), `self_order_takeaway`. Index `orders_self_order_queue` serves the cashier's unpaid queue.
+
+Guests have no session: public endpoints resolve the point token with the system role, then read and write only inside that tenant's RLS context. An expired order is cancelled by the sweeper (one API instance at a time via a Redis lock) with reason `Kedaluwarsa: tidak dibayar di kasir` and audit action `order.expired`.
+
 Money columns are `BIGINT` rupiah. CHECK constraints enforce non-negative amounts, `paid_total ≤ total` style invariants and `refunded_total ≤ paid_total`. Totals are computed only by `packages/domain` (`priceOrder`), used by both the POS and the API, and the API rejects an order whose POS total differs (`TOTAL_MISMATCH`).
 
 ## Migrations

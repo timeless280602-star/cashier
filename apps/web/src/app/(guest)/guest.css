@@ -136,6 +136,7 @@
 .gst .ticket .due{display:flex;justify-content:space-between;align-items:baseline;padding:14px 18px}
 .gst .ticket .due b{font:800 26px var(--font-display);font-variant-numeric:tabular-nums}
 .gst .ticket .clock{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 18px;background:var(--band);font-size:13px}
+.gst .ticket .clock span{display:inline-flex;align-items:center;gap:6px}
 .gst .ticket .clock b{font:800 18px var(--font-display);font-variant-numeric:tabular-nums}
 .gst .ticket .clock.hot{background:var(--danger-bg);color:var(--danger-text)}
 .gst .ready{margin:16px 14px 0;border-radius:12px;padding:22px 18px;background:var(--success-bg);color:var(--success-text);text-align:center;display:grid;gap:6px;justify-items:center;animation:gpulse 1.6s ease-in-out 3}
@@ -157,7 +158,7 @@
 .gst .steps time{font-size:12px;color:var(--ink2);line-height:26px}
 .gst .card{margin:16px 14px 0;background:var(--surf);border:1px solid var(--line);border-radius:12px;padding:6px 16px}
 .gst .card .line:last-child{border-bottom:0}
-.gst .st{font-size:11px;font-weight:700;padding:2px 7px;border-radius:4px;background:var(--band);color:var(--ink2);white-space:nowrap}
+.gst .st{align-self:start;font-size:11px;font-weight:700;padding:2px 7px;border-radius:4px;background:var(--band);color:var(--ink2);white-space:nowrap}
 .gst .st.preparing{background:var(--info-bg);color:var(--info-text)}
 .gst .st.ready{background:var(--success-bg);color:var(--success-text)}
 .gst .st.cancelled{background:var(--danger-bg);color:var(--danger-text)}

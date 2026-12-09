@@ -58,6 +58,12 @@ Phase 3 adds real-time screens (KDS, table floor) over Socket.IO at `/api/v1/rt`
 
 Several API replicas share rooms through Redis (`@socket.io/redis-adapter`); with long-polling they would also need sticky sessions, so keep one API replica unless WebSockets are known to work end to end.
 
+Phase 3b adds guest pages (`/o/<token>` menu, `/t/<token>` order status) served by the same web container; they need no extra port. Things to know:
+
+- **Client IPs.** Public self-order endpoints are rate limited per IP, per QR code and per order. The API trusts one proxy hop (`TRUST_PROXY=true` in compose). The Next.js web container does not add itself to `X-Forwarded-For`, so the address the API sees is the one your reverse proxy writes: keep `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` (as in the example above). Without it every guest shares one address and the per-IP limits (60 orders / 10 min, generous because café guests share the venue Wi-Fi) apply to everyone together.
+- **Expiry sweeper.** Unpaid pay-first self-orders are cancelled every `SELF_ORDER_SWEEP_MS` (default 30000; 0 turns it off). With several API replicas a Redis lock makes one of them sweep.
+- **QR URLs** printed on table cards use `PUBLIC_URL` (or `WEB_ORIGIN`). Set it to the public HTTPS address before printing; changing the domain later means reprinting the cards.
+
 ## Updating
 
 ```bash

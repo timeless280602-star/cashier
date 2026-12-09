@@ -76,7 +76,7 @@ export function SalesSettingsDialog({ outlet, onClose }: { outlet: { id: string;
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title={`Pajak & service · ${outlet.name}`}
+      title={`Pajak, service & self-order · ${outlet.name}`}
       description="Berlaku untuk pesanan baru. Pesanan lama tetap memakai tarif saat dibuat."
       footer={<><Button variant="ghost" onClick={onClose}>Batal</Button><Button variant="primary" disabled={!f} loading={save.isPending} onClick={() => save.mutate()}>Simpan</Button></>}
     >

@@ -3378,6 +3378,17 @@
                     "type": "string",
                     "maxLength": 200,
                     "nullable": true
+                  },
+                  "selfOrderEnabled": {
+                    "type": "boolean"
+                  },
+                  "selfOrderExpiryMin": {
+                    "type": "integer",
+                    "minimum": 5,
+                    "maximum": 240
+                  },
+                  "selfOrderTakeaway": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -3915,6 +3926,291 @@
         },
         "tags": [
           "sales"
+        ]
+      }
+    },
+    "/api/v1/public/so/{token}": {
+      "get": {
+        "operationId": "SelfOrderPublicController_menu",
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "self-order (public)"
+        ]
+      }
+    },
+    "/api/v1/public/so/{token}/orders": {
+      "post": {
+        "operationId": "SelfOrderPublicController_place",
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "clientRef": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "dine_in",
+                      "takeaway"
+                    ]
+                  },
+                  "customerName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "customerPhone": {
+                    "allOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^(\\+?62|0)8\\d{7,12}$"
+                      }
+                    ],
+                    "nullable": true
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "nullable": true
+                  },
+                  "lines": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "productId": {
+                          "$ref": "#/properties/clientRef"
+                        },
+                        "qty": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 50
+                        },
+                        "optionIds": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/properties/clientRef"
+                          },
+                          "maxItems": 40,
+                          "default": []
+                        },
+                        "note": {
+                          "type": "string",
+                          "maxLength": 120,
+                          "nullable": true
+                        }
+                      },
+                      "required": [
+                        "productId",
+                        "qty"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  },
+                  "expectedTotal": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "clientRef",
+                  "type",
+                  "customerName",
+                  "lines",
+                  "expectedTotal"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "self-order (public)"
+        ]
+      }
+    },
+    "/api/v1/public/track/{token}": {
+      "get": {
+        "operationId": "SelfOrderPublicController_track",
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "self-order (public)"
+        ]
+      }
+    },
+    "/api/v1/pos/self-orders": {
+      "get": {
+        "operationId": "SelfOrderController_queue",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "self-order"
+        ]
+      }
+    },
+    "/api/v1/pos/orders/by-code/{code}": {
+      "get": {
+        "operationId": "SelfOrderController_byCode",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "outletId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "self-order"
+        ]
+      }
+    },
+    "/api/v1/self-order/points": {
+      "get": {
+        "operationId": "SelfOrderController_points",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "self-order"
+        ]
+      },
+      "post": {
+        "operationId": "SelfOrderController_issue",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "outletId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "tableId": {
+                    "allOf": [
+                      {
+                        "$ref": "#/properties/outletId"
+                      }
+                    ],
+                    "nullable": true
+                  }
+                },
+                "required": [
+                  "outletId",
+                  "tableId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "self-order"
+        ]
+      }
+    },
+    "/api/v1/self-order/points/{id}": {
+      "delete": {
+        "operationId": "SelfOrderController_revoke",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "self-order"
         ]
       }
     },

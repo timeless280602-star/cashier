@@ -67,10 +67,13 @@ function ModalSwitch() {
 
 export function Modal({ title, onClose, children, foot, wide }: { title: string; onClose: () => void; children: ReactNode; foot?: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
+  // the same Modal instance can switch content (loading → loaded): Escape must call the current onClose
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
     const el = ref.current?.querySelector<HTMLElement>('[data-af]') ?? ref.current?.querySelector<HTMLElement>('button');
     el?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close.current();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps

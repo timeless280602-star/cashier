@@ -63,13 +63,16 @@ export default function SelfOrderPage() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [d]);
+  // the sheet stays mounted until the browser says printing is over (it is hidden on screen anyway)
   useEffect(() => {
     if (!printing) return;
-    const t = setTimeout(() => {
-      window.print();
-      setPrinting(null);
-    }, 120);
-    return () => clearTimeout(t);
+    const done = () => setPrinting(null);
+    window.addEventListener('afterprint', done);
+    const t = setTimeout(() => window.print(), 150);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener('afterprint', done);
+    };
   }, [printing]);
 
   const issue = useMutation({
@@ -134,9 +137,9 @@ export default function SelfOrderPage() {
                   {s.point ? (
                     <>
                       <Button size="sm" onClick={() => setPrinting([s])}><Printer className="h-4 w-4" />Cetak</Button>
-                      <Button size="sm" variant="ghost" aria-label={`Salin tautan ${s.title}`} onClick={() => navigator.clipboard.writeText(s.point!.url).then(() => toast.success('Tautan disalin'))}><Copy className="h-4 w-4" /></Button>
-                      <a className="inline-flex h-9 items-center rounded-md px-2 text-muted hover:bg-surface-2 hover:text-text" href={s.point.url} target="_blank" rel="noreferrer" aria-label={`Buka menu ${s.title}`}><ExternalLink className="h-4 w-4" /></a>
-                      <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setRotate(s)}><RefreshCw className="h-4 w-4" />Ganti</Button>
+                      <Button size="sm" variant="ghost" className="px-2" title="Salin tautan" aria-label={`Salin tautan ${s.title}`} onClick={() => navigator.clipboard.writeText(s.point!.url).then(() => toast.success('Tautan disalin'))}><Copy className="h-4 w-4" /></Button>
+                      <a className="inline-flex h-9 items-center rounded-md px-2 text-muted hover:bg-surface-2 hover:text-text" title="Buka menu tamu" href={s.point.url} target="_blank" rel="noreferrer" aria-label={`Buka menu ${s.title}`}><ExternalLink className="h-4 w-4" /></a>
+                      <Button size="sm" variant="ghost" className="ml-auto px-2" title="Ganti QR" aria-label={`Ganti QR ${s.title}`} onClick={() => setRotate(s)}><RefreshCw className="h-4 w-4" /></Button>
                     </>
                   ) : (
                     <Button size="sm" variant="primary" loading={issue.isPending && issue.variables?.key === s.key} onClick={() => issue.mutate(s)}><QrCode className="h-4 w-4" />Buat QR</Button>
@@ -162,8 +165,7 @@ export default function SelfOrderPage() {
           <div className="qr-print">
             {printing.map((s) => (
               <div className="qc" key={s.key}>
-                <span className="qb">{tenant}</span>
-                <span className="qa">{d?.outlet.name}</span>
+                <span className="qb">{tenant}<span>{d?.outlet.name}</span></span>
                 <span className="ql">{s.title}</span>
                 {s.point && qrs[s.point.id] && <img src={qrs[s.point.id]} alt="" />}
                 <span className="qt">Scan untuk pesan · bayar di kasir</span>

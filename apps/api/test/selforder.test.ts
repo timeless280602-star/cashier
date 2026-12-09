@@ -219,10 +219,12 @@ describe('expiry', () => {
 });
 
 describe('abuse limits', () => {
-  it('one phone cannot flood the counter: 12 orders per 10 minutes per IP', async () => {
+  it('a table QR takes at most 15 orders per 10 minutes; the counter QR is not held back by it', async () => {
     const s = await shop();
-    let last = 0;
-    for (let i = 0; i < 13; i++) last = (await guestOrder(s.qr.counter, [{ productId: s.ids.latte, qty: 1 }])).res.status;
-    expect(last).toBe(429);
+    const statuses: number[] = [];
+    for (let i = 0; i < 16; i++) statuses.push((await guestOrder(s.qr.table, [{ productId: s.ids.latte, qty: 1 }])).res.status);
+    expect(statuses.slice(0, 15).every((x) => x === 201)).toBe(true);
+    expect(statuses[15]).toBe(429);
+    expect((await guestOrder(s.qr.counter, [{ productId: s.ids.latte, qty: 1 }])).res.status).toBe(201);
   });
 });

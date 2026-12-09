@@ -92,6 +92,7 @@ function Station({ menu, dev, operator, onLock, refreshMenu }: { menu: PosMenu; 
       qc.invalidateQueries({ queryKey: ['floor'] });
       qc.invalidateQueries({ queryKey: ['table-session'] });
       qc.invalidateQueries({ queryKey: ['pos-orders-open'] });
+      qc.invalidateQueries({ queryKey: ['pos-selforders'] });
     }
   });
 

@@ -98,8 +98,10 @@ export class SelfOrderService implements OnApplicationBootstrap, OnApplicationSh
     return { outlet, tenant, table, settings, orderTypes };
   }
 
+  // Guests in one café often share the venue Wi-Fi's public IP, so per-IP limits are generous and
+  // the tighter limits are per QR point and per order.
   async publicMenu(token: string, ip: string) {
-    await this.limit(`so:menu:${ip}`, 120, 60);
+    await this.limit(`so:menu:${ip}`, 300, 60);
     const p = await this.point(token, ip);
     return this.db.tenant({ tenantId: p.tenantId }, async (tx) => {
       const c = await this.context(tx, p);
@@ -131,8 +133,10 @@ export class SelfOrderService implements OnApplicationBootstrap, OnApplicationSh
   }
 
   async placeOrder(token: string, input: SelfOrderCreateInput, ip: string) {
-    await this.limit(`so:order:${ip}`, 12, 10 * 60);
+    await this.limit(`so:order:${ip}`, 60, 10 * 60);
     const p = await this.point(token, ip);
+    // one table does not order 15 times in 10 minutes; the counter QR serves the whole queue
+    await this.limit(`so:order:pt:${p.id}`, p.tableId ? 15 : 120, 10 * 60);
     try {
       return await this.db.tenant({ tenantId: p.tenantId }, async (tx) => {
         const existing = await tx.order.findUnique({ where: { tenantId_clientRef: { tenantId: p.tenantId, clientRef: input.clientRef } }, include: TRACK_INCLUDE });
@@ -220,7 +224,8 @@ export class SelfOrderService implements OnApplicationBootstrap, OnApplicationSh
   }
 
   async track(trackToken: string, ip: string) {
-    await this.limit(`so:track:${ip}`, 240, 60);
+    await this.limit(`so:track:${ip}`, 1500, 60);
+    if (/^[A-Za-z0-9_-]{32}$/.test(trackToken)) await this.limit(`so:track:t:${trackToken}`, 60, 60);
     const ref = /^[A-Za-z0-9_-]{32}$/.test(trackToken)
       ? await this.db.system.order.findUnique({ where: { trackToken }, select: { id: true, tenantId: true } })
       : null;
