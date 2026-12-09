@@ -30,6 +30,13 @@ export const PERMISSIONS = {
   'inventory.transfer': 'Minta, kirim, dan terima transfer stok',
   'inventory.approve': 'Setujui transfer dan posting hasil opname',
   'recipes.manage': 'Kelola resep dan lihat HPP',
+  'purchasing.read': 'Lihat pemasok, pesanan pembelian, dan tagihan',
+  'purchasing.manage': 'Kelola pemasok, buat pesanan pembelian, dan catat retur',
+  'purchasing.approve': 'Setujui pesanan pembelian',
+  'finance.read': 'Lihat laporan keuangan, jurnal, dan buku besar',
+  'finance.expense': 'Catat biaya operasional dan kas kecil',
+  'finance.manage': 'Kelola akun, bayar tagihan, pindah kas/bank, dan jurnal manual',
+  'finance.close': 'Tutup buku periode',
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -75,6 +82,10 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       'inventory.transfer',
       'inventory.approve',
       'recipes.manage',
+      'purchasing.read',
+      'purchasing.manage',
+      'purchasing.approve',
+      'finance.expense',
     ],
     allOutletsByDefault: false,
   },
@@ -85,11 +96,29 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
   {
     key: 'inventory_staff',
     name: 'Inventory Staff',
-    permissions: ['inventory.read', 'inventory.receive', 'inventory.adjust', 'inventory.count', 'inventory.transfer'],
+    permissions: [
+      'inventory.read',
+      'inventory.receive',
+      'inventory.adjust',
+      'inventory.count',
+      'inventory.transfer',
+      'purchasing.read',
+      'purchasing.manage',
+    ],
     allOutletsByDefault: false,
   },
-  { key: 'finance_staff', name: 'Finance Staff', permissions: ['sales.read', 'inventory.read'], allOutletsByDefault: true },
-  { key: 'auditor', name: 'Auditor', permissions: ['member.read', 'audit.read', 'sales.read', 'inventory.read'], allOutletsByDefault: true },
+  {
+    key: 'finance_staff',
+    name: 'Finance Staff',
+    permissions: ['sales.read', 'inventory.read', 'purchasing.read', 'finance.read', 'finance.expense', 'finance.manage'],
+    allOutletsByDefault: true,
+  },
+  {
+    key: 'auditor',
+    name: 'Auditor',
+    permissions: ['member.read', 'audit.read', 'sales.read', 'inventory.read', 'purchasing.read', 'finance.read'],
+    allOutletsByDefault: true,
+  },
 ];
 
 /** True when `granted` contains every permission in `requested` (used to block privilege escalation). */

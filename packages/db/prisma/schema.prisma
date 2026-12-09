@@ -1015,18 +1015,25 @@ model StockBatch {
 
 /// Goods coming in without a purchase order (Phase 5 links purchase orders here), or opening stock.
 model GoodsReceipt {
-  id           String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenantId     String             @map("tenant_id") @db.Uuid
-  locationId   String             @map("location_id") @db.Uuid
-  clientRef    String             @map("client_ref") @db.Uuid
-  kind         StockMoveKind // receipt or opening
-  supplierName String?            @map("supplier_name")
-  reference    String?
-  note         String?
-  total        BigInt
-  createdBy    String             @map("created_by") @db.Uuid
-  createdAt    DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
-  lines        GoodsReceiptLine[]
+  id              String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String             @map("tenant_id") @db.Uuid
+  locationId      String             @map("location_id") @db.Uuid
+  clientRef       String             @map("client_ref") @db.Uuid
+  kind            StockMoveKind // receipt or opening
+  supplierName    String?            @map("supplier_name")
+  reference       String?
+  note            String?
+  total           BigInt
+  /// Phase 5: who delivered, against which purchase order, and how it is paid
+  supplierId      String?            @map("supplier_id") @db.Uuid
+  purchaseOrderId String?            @map("purchase_order_id") @db.Uuid
+  payment         PurchasePayment    @default(cash)
+  /// cash or bank account paid from (payment cash/bank); null = the default for that payment
+  payAccountId    String?            @map("pay_account_id") @db.Uuid
+  dueOn           DateTime?          @map("due_on") @db.Date
+  createdBy       String             @map("created_by") @db.Uuid
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  lines           GoodsReceiptLine[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, clientRef])
@@ -1047,6 +1054,8 @@ model GoodsReceiptLine {
   value     BigInt
   batchCode String?      @map("batch_code")
   expiresOn DateTime?    @map("expires_on") @db.Date
+  /// Phase 5: the purchase order line this delivers
+  poLineId  String?      @map("po_line_id") @db.Uuid
   receipt   GoodsReceipt @relation(fields: [tenantId, receiptId], references: [tenantId, id], onDelete: Cascade)
 
   @@unique([receiptId, position])
@@ -1207,4 +1216,363 @@ model RecipeLine {
 
   @@unique([versionId, position])
   @@map("recipe_lines")
+}
+
+// ================================================================ Phase 5: purchasing and finance
+
+enum PurchaseOrderStatus {
+  draft
+  submitted // waiting for approval
+  approved
+  partially_received
+  received
+  closed // closed with goods still outstanding (the rest will not come)
+  cancelled
+}
+
+/// How goods or an expense are paid: from a cash or bank account now, or on credit (a supplier bill).
+enum PurchasePayment {
+  cash
+  bank
+  payable
+}
+
+enum SupplierBillStatus {
+  open
+  partially_paid
+  paid
+  void
+}
+
+enum AccountType {
+  asset
+  liability
+  equity
+  revenue
+  cogs
+  expense
+  other_income
+  other_expense
+}
+
+/// A purchase return is settled as a credit on the supplier's bills or as money back.
+enum ReturnSettlement {
+  credit
+  cash
+  bank
+}
+
+/// Running numbers per business: po, bill, pay, ret, exp, je.
+model DocCounter {
+  tenantId String @map("tenant_id") @db.Uuid
+  kind     String
+  lastNo   Int    @default(0) @map("last_no")
+
+  @@id([tenantId, kind])
+  @@map("doc_counters")
+}
+
+model Supplier {
+  id               String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String        @map("tenant_id") @db.Uuid
+  name             String
+  contactName      String?       @map("contact_name")
+  phone            String?
+  email            String?
+  address          String?
+  /// default credit term: a bill is due this many days after the goods arrive
+  paymentTermsDays Int           @default(0) @map("payment_terms_days")
+  taxId            String?       @map("tax_id")
+  bankAccount      String?       @map("bank_account")
+  note             String?
+  status           CatalogStatus @default(active)
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, name])
+  @@map("suppliers")
+}
+
+/// What a supplier sells: their code, the purchase unit, and the last price paid (history = receipt lines).
+model SupplierItem {
+  tenantId    String    @map("tenant_id") @db.Uuid
+  supplierId  String    @map("supplier_id") @db.Uuid
+  itemId      String    @map("item_id") @db.Uuid
+  supplierSku String?   @map("supplier_sku")
+  unitName    String    @map("unit_name")
+  unitFactor  Decimal   @map("unit_factor") @db.Decimal(18, 3) // base units in one purchase unit
+  lastPrice   BigInt?   @map("last_price") // per purchase unit
+  lastPriceAt DateTime? @map("last_price_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@id([supplierId, itemId])
+  @@index([tenantId, itemId])
+  @@map("supplier_items")
+}
+
+/// A purchase order never moves stock; goods receipts against it do (possibly in several deliveries).
+model PurchaseOrder {
+  id          String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String              @map("tenant_id") @db.Uuid
+  number      Int
+  supplierId  String              @map("supplier_id") @db.Uuid
+  locationId  String              @map("location_id") @db.Uuid
+  status      PurchaseOrderStatus @default(draft)
+  expectedOn  DateTime?           @map("expected_on") @db.Date
+  note        String?
+  total       BigInt              @default(0)
+  createdBy   String              @map("created_by") @db.Uuid
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  submittedBy String?             @map("submitted_by") @db.Uuid
+  submittedAt DateTime?           @map("submitted_at") @db.Timestamptz(3)
+  approvedBy  String?             @map("approved_by") @db.Uuid
+  approvedAt  DateTime?           @map("approved_at") @db.Timestamptz(3)
+  closedBy    String?             @map("closed_by") @db.Uuid
+  closedAt    DateTime?           @map("closed_at") @db.Timestamptz(3)
+  closeReason String?             @map("close_reason")
+  updatedAt   DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lines       PurchaseOrderLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, number])
+  @@index([tenantId, status])
+  @@index([tenantId, supplierId])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderLine {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String        @map("tenant_id") @db.Uuid
+  orderId     String        @map("purchase_order_id") @db.Uuid
+  position    Int
+  itemId      String        @map("item_id") @db.Uuid
+  unitName    String        @map("unit_name")
+  unitFactor  Decimal       @map("unit_factor") @db.Decimal(18, 3) // base units in one purchase unit
+  unitQty     Decimal       @map("unit_qty") @db.Decimal(18, 3) // ordered, in purchase units
+  unitPrice   BigInt        @map("unit_price") // per purchase unit
+  value       BigInt
+  receivedQty Decimal       @default(0) @map("received_qty") @db.Decimal(18, 3) // in purchase units
+  order       PurchaseOrder @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([orderId, position])
+  @@map("purchase_order_lines")
+}
+
+/// Accounts payable: one bill per credit receipt or credit expense; paid in one or more payments.
+model SupplierBill {
+  id         String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String             @map("tenant_id") @db.Uuid
+  number     Int
+  supplierId String             @map("supplier_id") @db.Uuid
+  sourceType String             @map("source_type") // receipt | expense
+  sourceId   String             @map("source_id") @db.Uuid
+  reference  String? // the supplier's invoice number
+  issuedOn   DateTime           @map("issued_on") @db.Date
+  dueOn      DateTime           @map("due_on") @db.Date
+  total      BigInt
+  paid       BigInt             @default(0)
+  credited   BigInt             @default(0) // purchase returns settled against this bill
+  status     SupplierBillStatus @default(open)
+  note       String?
+  createdBy  String             @map("created_by") @db.Uuid
+  createdAt  DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, number])
+  @@unique([tenantId, sourceType, sourceId])
+  @@index([tenantId, status, dueOn])
+  @@index([tenantId, supplierId])
+  @@map("supplier_bills")
+}
+
+model SupplierPayment {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  number     Int
+  clientRef  String   @map("client_ref") @db.Uuid
+  billId     String   @map("bill_id") @db.Uuid
+  supplierId String   @map("supplier_id") @db.Uuid
+  paidOn     DateTime @map("paid_on") @db.Date
+  amount     BigInt
+  accountId  String   @map("account_id") @db.Uuid
+  reference  String?
+  note       String?
+  journalId  String   @map("journal_id") @db.Uuid
+  createdBy  String   @map("created_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, number])
+  @@unique([tenantId, clientRef])
+  @@index([billId])
+  @@map("supplier_payments")
+}
+
+/// Goods sent back to a supplier: stock leaves at its average cost; the supplier credits or refunds the agreed amount.
+model PurchaseReturn {
+  id         String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String               @map("tenant_id") @db.Uuid
+  number     Int
+  clientRef  String               @map("client_ref") @db.Uuid
+  supplierId String               @map("supplier_id") @db.Uuid
+  locationId String               @map("location_id") @db.Uuid
+  receiptId  String?              @map("receipt_id") @db.Uuid
+  billId     String?              @map("bill_id") @db.Uuid
+  settlement ReturnSettlement
+  accountId  String?              @map("account_id") @db.Uuid // cash/bank refund lands here
+  total      BigInt
+  stockValue BigInt               @default(0) @map("stock_value")
+  reason     String
+  note       String?
+  createdBy  String               @map("created_by") @db.Uuid
+  createdAt  DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  lines      PurchaseReturnLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, number])
+  @@unique([tenantId, clientRef])
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("purchase_returns")
+}
+
+model PurchaseReturnLine {
+  id        String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String         @map("tenant_id") @db.Uuid
+  returnId  String         @map("return_id") @db.Uuid
+  position  Int
+  itemId    String         @map("item_id") @db.Uuid
+  unitName  String         @map("unit_name")
+  unitQty   Decimal        @map("unit_qty") @db.Decimal(18, 3)
+  qty       Decimal        @db.Decimal(18, 3) // base units
+  unitPrice BigInt         @map("unit_price") // agreed credit per entered unit
+  value     BigInt
+  ret       PurchaseReturn @relation(fields: [tenantId, returnId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([returnId, position])
+  @@map("purchase_return_lines")
+}
+
+/// Chart of accounts. System accounts (system_key) are what automatic journals post to.
+model Account {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String        @map("tenant_id") @db.Uuid
+  code        String
+  name        String
+  type        AccountType
+  systemKey   String?       @map("system_key")
+  /// cash, bank and gateway balances: listed under Kas & bank and in the cash flow statement
+  isCash      Boolean       @default(false) @map("is_cash")
+  description String?
+  status      CatalogStatus @default(active)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@unique([tenantId, systemKey])
+  @@map("accounts")
+}
+
+/// General journal. Rows are never updated or deleted: a mistake is corrected by a reversing entry.
+model JournalEntry {
+  id           String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String        @map("tenant_id") @db.Uuid
+  number       Int
+  entryDate    DateTime      @map("entry_date") @db.Date
+  /// the date of the event when it fell in a closed period and was posted on the first open day
+  originalDate DateTime?     @map("original_date") @db.Date
+  description  String
+  /// order | refund | stock | waste | supplier_payment | expense | expense_void | cash_transfer | manual | reversal
+  sourceType   String        @map("source_type")
+  sourceKey    String        @map("source_key")
+  sourceId     String?       @map("source_id")
+  reversalOf   String?       @unique @map("reversal_of") @db.Uuid
+  createdBy    String?       @map("created_by") @db.Uuid
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  lines        JournalLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, number])
+  @@unique([tenantId, sourceType, sourceKey])
+  @@index([tenantId, entryDate])
+  @@map("journal_entries")
+}
+
+model JournalLine {
+  id        BigInt       @id @default(autoincrement())
+  tenantId  String       @map("tenant_id") @db.Uuid
+  entryId   String       @map("entry_id") @db.Uuid
+  position  Int
+  accountId String       @map("account_id") @db.Uuid
+  outletId  String?      @map("outlet_id") @db.Uuid
+  debit     BigInt       @default(0)
+  credit    BigInt       @default(0)
+  memo      String?
+  entry     JournalEntry @relation(fields: [tenantId, entryId], references: [tenantId, id])
+
+  @@unique([entryId, position])
+  @@index([tenantId, accountId])
+  @@map("journal_lines")
+}
+
+/// Operating costs and petty cash: rent, salaries, utilities... Each posts one journal; a void posts its reversal.
+model Expense {
+  id            String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String          @map("tenant_id") @db.Uuid
+  number        Int
+  clientRef     String          @map("client_ref") @db.Uuid
+  outletId      String?         @map("outlet_id") @db.Uuid
+  accountId     String          @map("account_id") @db.Uuid
+  spentOn       DateTime        @map("spent_on") @db.Date
+  amount        BigInt
+  description   String
+  payment       PurchasePayment
+  payAccountId  String?         @map("pay_account_id") @db.Uuid
+  supplierId    String?         @map("supplier_id") @db.Uuid
+  dueOn         DateTime?       @map("due_on") @db.Date
+  reference     String?
+  journalId     String          @map("journal_id") @db.Uuid
+  voidedAt      DateTime?       @map("voided_at") @db.Timestamptz(3)
+  voidedBy      String?         @map("voided_by") @db.Uuid
+  voidReason    String?         @map("void_reason")
+  voidJournalId String?         @map("void_journal_id") @db.Uuid
+  createdBy     String          @map("created_by") @db.Uuid
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, number])
+  @@unique([tenantId, clientRef])
+  @@index([tenantId, spentOn(sort: Desc)])
+  @@map("expenses")
+}
+
+model FinanceSettings {
+  tenantId      String    @id @map("tenant_id") @db.Uuid
+  /// books are closed up to and including this date: no journal may be dated on or before it
+  closedThrough DateTime? @map("closed_through") @db.Date
+  closedBy      String?   @map("closed_by") @db.Uuid
+  closedAt      DateTime? @map("closed_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("finance_settings")
+}
+
+/// Work for the journal poster, filled by database triggers on stock movements, paid orders, refunds and
+/// order/transfer waste, so no code path can forget to post. Rows are deleted in the transaction that posts them.
+model FinanceQueue {
+  id         BigInt   @id @default(autoincrement())
+  tenantId   String   @map("tenant_id") @db.Uuid
+  sourceType String   @map("source_type") // stock_movement | order | refund | waste
+  sourceKey  String   @map("source_key")
+  attempts   Int      @default(0)
+  lastError  String?  @map("last_error")
+  nextAt     DateTime @default(now()) @map("next_at") @db.Timestamptz(3)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, sourceType, sourceKey])
+  @@index([tenantId, nextAt, id])
+  @@map("finance_queue")
 }

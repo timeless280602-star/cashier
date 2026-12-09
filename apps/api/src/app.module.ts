@@ -35,6 +35,12 @@ import { InventoryService } from './modules/inventory/inventory.service';
 import { StockLedger } from './modules/inventory/ledger.service';
 import { RecipeService } from './modules/inventory/recipe.service';
 import { TransfersService } from './modules/inventory/transfers.service';
+import { FinanceController, PurchasingController } from './modules/finance/finance.controller';
+import { FinanceService } from './modules/finance/finance.service';
+import { FinancePoster, Journals } from './modules/finance/journal.service';
+import { PayablesService } from './modules/finance/payables.service';
+import { PurchasingService } from './modules/finance/purchasing.service';
+import { ReportsService } from './modules/finance/reports.service';
 
 @Module({
   imports: [InfraModule],
@@ -56,6 +62,8 @@ import { TransfersService } from './modules/inventory/transfers.service';
     MediaController,
     InventoryController,
     RecipesController,
+    PurchasingController,
+    FinanceController,
   ],
   providers: [
     AuthService,
@@ -74,6 +82,12 @@ import { TransfersService } from './modules/inventory/transfers.service';
     InventoryService,
     TransfersService,
     CountsService,
+    Journals,
+    FinancePoster,
+    PayablesService,
+    PurchasingService,
+    FinanceService,
+    ReportsService,
     { provide: APP_GUARD, useExisting: AuthGuard },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
   ],

@@ -1,10 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import type { InventoryItemInput, ReceiptInput, WasteInput } from '@tenant-os/contracts';
 import { Prisma, type Tx } from '@tenant-os/db';
-import { daysOfCover, enteredToMilli, restockSuggestion, stockValue, type BaseUnit } from '@tenant-os/domain';
+import { daysOfCover, enteredToMilli, priceChange, restockSuggestion, stockValue, type BaseUnit } from '@tenant-os/domain';
 import { canAccessOutlet, type TenantAuth } from '../../common/auth-context';
 import { badRequest, conflict, forbidden, notFound } from '../../common/errors';
 import { AuditService } from '../audit/audit.service';
+import { PayablesService } from '../finance/payables.service';
 import { StockLedger, dec3, dec4, milli, num, ymd, type ItemInfo } from './ledger.service';
 
 export const isUniqueViolation = (e: unknown) =>
@@ -37,6 +38,7 @@ export class InventoryService {
   constructor(
     private readonly ledger: StockLedger,
     private readonly audit: AuditService,
+    private readonly payables: PayablesService,
   ) {}
 
   // ================================================================ locations
@@ -633,45 +635,124 @@ export class InventoryService {
     const prior = await tx.goodsReceipt.findUnique({
       where: { tenantId_clientRef: { tenantId: auth.tenant.id, clientRef: body.clientRef } },
     });
-    if (prior) return { id: prior.id, replayed: true };
+    if (prior) return { id: prior.id, total: Number(prior.total), replayed: true, priceChanges: [] };
     await this.location(tx, auth, body.locationId);
     const items = await this.loadItems(
       tx,
       body.lines.map((l) => l.itemId),
     );
-    const lines = body.lines.map((l, position) => {
+    const lines: ResolvedReceiptLine[] = body.lines.map((l, position) => {
       const it = items.get(l.itemId)!;
       const q = enteredToMilli(l.qty, l.unit, it.baseUnit, it.units);
       if (q === null || q <= 0)
         throw badRequest('UNKNOWN_UNIT', `${it.name}: satuan "${l.unit}" tidak dikenal`, {
           lineIndex: position,
         });
-      const value = Math.round(l.qty * l.unitPrice);
-      return { l, it, position, qMilli: q, value, unitCost: value / (q / 1000) };
+      return {
+        it,
+        position,
+        qMilli: q,
+        unitName: l.unit || it.baseUnit,
+        unitQty: l.qty,
+        unitPrice: l.unitPrice,
+        value: Math.round(l.qty * l.unitPrice),
+        batchCode: l.batchCode ?? null,
+        expiresOn: l.expiresOn ?? null,
+      };
     });
+    const supplier = body.supplierId
+      ? await tx.supplier.findUnique({ where: { id: body.supplierId }, select: { id: true, name: true } })
+      : null;
+    if (body.supplierId && !supplier) throw badRequest('UNKNOWN_SUPPLIER', 'Pemasok tidak ditemukan');
+    return this.recordReceipt(
+      tx,
+      auth,
+      {
+        clientRef: body.clientRef,
+        locationId: body.locationId,
+        kind: body.kind,
+        supplierId: supplier?.id ?? null,
+        supplierName: supplier?.name ?? body.supplierName ?? null,
+        reference: body.reference ?? null,
+        note: body.note ?? null,
+        payment: body.kind === 'opening' ? 'cash' : body.payment,
+        payAccountId: body.payAccountId ?? null,
+        dueOn: body.dueOn ?? null,
+        purchaseOrderId: null,
+      },
+      lines,
+      ip,
+    );
+  }
+
+  /**
+   * Writes a goods receipt and moves its stock in one transaction; used by plain receipts and by receipts
+   * against a purchase order. A credit purchase (payment = payable) opens a supplier bill. Returns the
+   * cost changes worth telling the owner about (per base unit, against the supplier's last price or the
+   * current average).
+   */
+  async recordReceipt(
+    tx: Tx,
+    auth: TenantAuth,
+    h: {
+      clientRef: string;
+      locationId: string;
+      kind: 'receipt' | 'opening';
+      supplierId: string | null;
+      supplierName: string | null;
+      reference: string | null;
+      note: string | null;
+      payment: 'cash' | 'bank' | 'payable';
+      payAccountId: string | null;
+      dueOn: string | null;
+      purchaseOrderId: string | null;
+    },
+    lines: ResolvedReceiptLine[],
+    ip?: string,
+  ) {
+    if (h.payment === 'payable' && !h.supplierId)
+      throw badRequest('SUPPLIER_REQUIRED', 'Pilih pemasok untuk pembelian tempo (hutang)');
+    const payAccountId =
+      h.payment === 'payable' || h.kind === 'opening' ? null : await this.payables.cashAccountFor(tx, h.payment, h.payAccountId);
     const total = lines.reduce((a, x) => a + x.value, 0);
+
+    // costs before this delivery, for the price-change warning
+    const before = await tx.stockBalance.findMany({
+      where: { locationId: h.locationId, itemId: { in: lines.map((x) => x.it.id) } },
+      select: { itemId: true, avgCost: true },
+    });
+    const lastPrices = h.supplierId
+      ? await tx.supplierItem.findMany({ where: { supplierId: h.supplierId, itemId: { in: lines.map((x) => x.it.id) } } })
+      : [];
+
     const doc = await tx.goodsReceipt.create({
       data: {
         tenantId: auth.tenant.id,
-        locationId: body.locationId,
-        clientRef: body.clientRef,
-        kind: body.kind,
-        supplierName: body.supplierName ?? null,
-        reference: body.reference ?? null,
-        note: body.note ?? null,
+        locationId: h.locationId,
+        clientRef: h.clientRef,
+        kind: h.kind,
+        supplierName: h.supplierName,
+        supplierId: h.supplierId,
+        purchaseOrderId: h.purchaseOrderId,
+        payment: h.payment,
+        payAccountId,
+        dueOn: h.dueOn ? new Date(`${h.dueOn}T00:00:00Z`) : null,
+        reference: h.reference,
+        note: h.note,
         total: BigInt(total),
         createdBy: auth.user.id,
         lines: {
           create: lines.map((x) => ({
             position: x.position,
             itemId: x.it.id,
-            unitName: x.l.unit || x.it.baseUnit,
-            unitQty: new Prisma.Decimal(x.l.qty.toFixed(3)),
+            unitName: x.unitName,
+            unitQty: new Prisma.Decimal(x.unitQty.toFixed(3)),
             qty: dec3(x.qMilli),
-            unitCost: dec4(x.unitCost),
+            unitCost: dec4(x.value / (x.qMilli / 1000)),
             value: BigInt(x.value),
-            batchCode: x.l.batchCode ?? null,
-            expiresOn: x.l.expiresOn ? new Date(`${x.l.expiresOn}T00:00:00Z`) : null,
+            batchCode: x.batchCode,
+            expiresOn: x.expiresOn ? new Date(`${x.expiresOn}T00:00:00Z`) : null,
+            poLineId: x.poLineId ?? null,
           })),
         },
       },
@@ -679,33 +760,86 @@ export class InventoryService {
     for (const x of [...lines].sort(byItem))
       await this.ledger.move(tx, {
         tenantId: auth.tenant.id,
-        locationId: body.locationId,
+        locationId: h.locationId,
         item: x.it,
-        kind: body.kind,
+        kind: h.kind,
         qtyMilli: x.qMilli,
-        unitCost: x.unitCost,
+        unitCost: x.value / (x.qMilli / 1000),
         source: { type: 'receipt', id: doc.id, line: x.position },
-        batch: { code: x.l.batchCode ?? null, expiresOn: x.l.expiresOn ?? null },
+        batch: { code: x.batchCode, expiresOn: x.expiresOn },
         createdBy: auth.user.id,
       });
+
+    const priceChanges: { itemId: string; name: string; unit: string; previous: number; current: number; pct: number }[] = [];
+    if (h.kind === 'receipt')
+      for (const x of lines) {
+        const current = Math.round((x.value / (x.qMilli / 1000)) * 100) / 100;
+        const sp = lastPrices.find((p) => p.itemId === x.it.id);
+        const previous =
+          sp?.lastPrice != null ? Number(sp.lastPrice) / num(sp.unitFactor) : num(before.find((b) => b.itemId === x.it.id)?.avgCost);
+        const ch = priceChange(previous, current);
+        if (ch) priceChanges.push({ itemId: x.it.id, name: x.it.name, unit: x.it.baseUnit, previous: Math.round(previous * 100) / 100, current, pct: ch.pct });
+      }
+    if (h.supplierId && h.kind === 'receipt')
+      for (const x of lines) {
+        const factor = x.qMilli / 1000 / x.unitQty;
+        await tx.supplierItem.upsert({
+          where: { supplierId_itemId: { supplierId: h.supplierId, itemId: x.it.id } },
+          create: {
+            tenantId: auth.tenant.id,
+            supplierId: h.supplierId,
+            itemId: x.it.id,
+            unitName: x.unitName,
+            unitFactor: new Prisma.Decimal(factor.toFixed(3)),
+            lastPrice: BigInt(x.unitPrice),
+            lastPriceAt: new Date(),
+          },
+          update: {
+            unitName: x.unitName,
+            unitFactor: new Prisma.Decimal(factor.toFixed(3)),
+            lastPrice: BigInt(x.unitPrice),
+            lastPriceAt: new Date(),
+          },
+        });
+      }
+    const bill =
+      h.payment === 'payable' && total > 0
+        ? await this.payables.createBill(tx, auth, {
+            supplierId: h.supplierId!,
+            sourceType: 'receipt',
+            sourceId: doc.id,
+            reference: h.reference,
+            total,
+            dueOn: h.dueOn,
+          })
+        : null;
+
     await this.audit.log(tx, {
       tenantId: auth.tenant.id,
       actorUserId: auth.user.id,
-      action: body.kind === 'opening' ? 'inventory.opening' : 'inventory.received',
+      action: h.kind === 'opening' ? 'inventory.opening' : 'inventory.received',
       entityType: 'goods_receipt',
       entityId: doc.id,
-      data: { locationId: body.locationId, lines: lines.length, total, supplier: body.supplierName ?? null },
+      data: {
+        locationId: h.locationId,
+        lines: lines.length,
+        total,
+        supplier: h.supplierName,
+        payment: h.payment,
+        purchaseOrderId: h.purchaseOrderId,
+        ...(priceChanges.some((c) => c.pct >= 5) ? { priceIncreases: priceChanges.filter((c) => c.pct >= 5) } : {}),
+      },
       ip,
     });
     await tx.outboxEvent.create({
       data: {
         tenantId: auth.tenant.id,
-        type: body.kind === 'opening' ? 'stock.opening' : 'stock.received',
+        type: h.kind === 'opening' ? 'stock.opening' : 'stock.received',
         aggregateId: doc.id,
-        payload: { locationId: body.locationId, total },
+        payload: { locationId: h.locationId, total, payment: h.payment, purchaseOrderId: h.purchaseOrderId },
       },
     });
-    return { id: doc.id, total };
+    return { id: doc.id, total, priceChanges, bill: bill ? { id: bill.id, number: bill.number, dueOn: bill.dueOn } : null };
   }
 
   async receipts(tx: Tx, auth: TenantAuth, locationId: string) {
@@ -941,6 +1075,20 @@ export class InventoryService {
     }
     return out;
   }
+}
+
+export interface ResolvedReceiptLine {
+  it: ItemInfo & { name: string; baseUnit: BaseUnit };
+  position: number;
+  qMilli: number;
+  unitName: string;
+  unitQty: number;
+  /** per entered unit */
+  unitPrice: number;
+  value: number;
+  batchCode: string | null;
+  expiresOn: string | null;
+  poLineId?: string | null;
 }
 
 export const WASTE_LABEL: Record<string, string> = {

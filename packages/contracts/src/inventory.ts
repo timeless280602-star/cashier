@@ -88,6 +88,11 @@ export const receiptSchema = z
     supplierName: z.string().trim().max(80).nullable().optional(),
     reference: z.string().trim().max(60).nullable().optional(),
     note: z.string().trim().max(300).nullable().optional(),
+    /** Phase 5: a known supplier, and how the goods are paid (payable = a bill for later) */
+    supplierId: uuid.nullable().optional(),
+    payment: z.enum(['cash', 'bank', 'payable']).default('cash'),
+    payAccountId: uuid.nullable().optional(),
+    dueOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
     lines: z
       .array(
         z
