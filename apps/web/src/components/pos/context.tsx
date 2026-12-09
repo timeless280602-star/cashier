@@ -5,7 +5,7 @@ import type { MenuProduct, OrderDetail, PosMenu } from '@/lib/sales';
 import type { Cart, CartLine } from './cart';
 
 export interface DeviceInfo {
-  device: { id: string; name: string; type: 'pos' | 'kds' };
+  device: { id: string; name: string; type: 'pos' | 'kds'; stationId?: string | null };
   outlet: { id: string; name: string; code: string };
   tenant: { name: string; brandColor: string };
   staff: { membershipId: string; name: string; roleName: string }[];
@@ -23,6 +23,7 @@ export type Modal =
   | { k: 'held' }
   | { k: 'orders' }
   | { k: 'stock' }
+  | { k: 'split'; order: OrderDetail }
   | null;
 
 export interface PosX {
@@ -58,6 +59,15 @@ export interface PosX {
   approval: { reason: string; resolve: (a: Approver) => void; reject: (e: Error) => void } | null;
   closeApproval: () => void;
   refreshMenu: () => void;
+  /** POS screen: the menu and cart, or the table floor */
+  view: 'menu' | 'floor';
+  setView: (v: 'menu' | 'floor') => void;
+  tableSel: string | null;
+  setTableSel: (tableId: string | null) => void;
+  /** start a new round for an open table: the cart becomes a dine-in order on that table */
+  startRound: (t: { sessionId: string; label: string }) => void;
+  /** creates the order for the cart without taking payment (a table round) */
+  sendRound: () => Promise<void>;
 }
 
 export const PosContext = createContext<PosX | null>(null);

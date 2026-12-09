@@ -30,6 +30,8 @@ import {
   PackageX,
   Pencil,
   Armchair,
+  Send,
+  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
@@ -38,6 +40,8 @@ import { mediaUrl, ORDER_TYPE_LABEL, pctLabel, rp, type MenuProduct, type OrderD
 import { discountLabel, edited, emptyCart, lineFor, lineGross, loadStash, priceCart, sameLine, saveStash, type Cart, type CartLine } from './cart';
 import { PosContext, usePos, type Approver, type DeviceInfo, type Modal, type PosX } from './context';
 import { Dialogs, DiscountEditor } from './dialogs';
+import { FloorPane, TableInspector } from './floor';
+import { useLive } from '@/lib/realtime';
 
 const IC = { strokeWidth: 1.75, 'aria-hidden': true } as const;
 
@@ -68,6 +72,19 @@ function Station({ menu, dev, operator, onLock, refreshMenu }: { menu: PosMenu; 
   const [sheet, setSheet] = useState(false);
   const [online, setOnline] = useState(true);
   const [approval, setApproval] = useState<PosX['approval']>(null);
+  const [view, setView] = useState<'menu' | 'floor'>('menu');
+  const [tableSel, setTableSel] = useState<string | null>(null);
+  const qc = useQueryClient();
+
+  // other devices' changes arrive as hints; refetch what this screen shows
+  useLive(dev.outlet.id, (e) => {
+    if (e.topic === 'catalog' || e.topic === '*') refreshMenu();
+    if (e.topic === 'orders' || e.topic === 'floor' || e.topic === '*') {
+      qc.invalidateQueries({ queryKey: ['floor'] });
+      qc.invalidateQueries({ queryKey: ['table-session'] });
+      qc.invalidateQueries({ queryKey: ['pos-orders-open'] });
+    }
+  });
 
   // carts survive a reload of the tablet: stored per device
   useEffect(() => {
@@ -169,6 +186,7 @@ function Station({ menu, dev, operator, onLock, refreshMenu }: { menu: PosMenu; 
         clientRef: cart.clientRef,
         type: cart.type,
         tableLabel: cart.type === 'dine_in' ? cart.tableLabel || null : null,
+        ...(cart.tableSessionId ? { tableSessionId: cart.tableSessionId } : {}),
         customerName: cart.customerName || null,
         lines: cart.lines.map((l) => ({ productId: l.productId, qty: l.qty, optionIds: l.optionIds, note: l.note || null, discount: l.discount })),
         discount: cart.discount,
@@ -199,6 +217,28 @@ function Station({ menu, dev, operator, onLock, refreshMenu }: { menu: PosMenu; 
     requireApproval,
     approval,
     closeApproval: () => setApproval(null),
+    view,
+    setView,
+    tableSel,
+    setTableSel,
+    startRound: ({ sessionId, label }) => {
+      if (cart.lines.length && cart.tableSessionId !== sessionId) {
+        setHeld((h) => [...h, { ...cart, heldAt: Date.now() }]);
+        toast(`${cart.label} ditahan otomatis.`);
+      }
+      setCartState((c) => (c.lines.length && c.tableSessionId === sessionId ? c : { ...emptyCart('dine_in'), tableSessionId: sessionId, tableLabel: label, label: `Meja ${label}` }));
+      setSel(null);
+      setView('menu');
+    },
+    sendRound: async () => {
+      const o = await x.submitCart();
+      const label = cart.tableLabel;
+      x.finishCart();
+      qc.invalidateQueries({ queryKey: ['floor'] });
+      qc.invalidateQueries({ queryKey: ['table-session'] });
+      toast.success(`${o.number ? `#${String(o.number).padStart(4, '0')} ` : ''}masuk ke Meja ${label}${o.sentToKitchenAt ? ' dan dikirim ke dapur' : ''}`);
+      setView('floor');
+    },
   };
 
   // "/" focuses search when not typing; Esc closes the cart sheet
@@ -220,10 +260,19 @@ function Station({ menu, dev, operator, onLock, refreshMenu }: { menu: PosMenu; 
   return (
     <PosContext.Provider value={x}>
       <div className="pos">
-        <div className="A">
+        <div className={`A${view === 'floor' ? ' floor' : ''}`}>
           <AppRail onLock={onLock} />
-          <MenuPane />
-          <OrderRail />
+          {view === 'floor' ? (
+            <>
+              <FloorPane />
+              <TableInspector />
+            </>
+          ) : (
+            <>
+              <MenuPane />
+              <OrderRail />
+            </>
+          )}
         </div>
         <Dialogs />
       </div>
@@ -243,7 +292,8 @@ function AppRail({ onLock }: { onLock: () => void }) {
   return (
     <nav className="apprail" aria-label="Navigasi kasir">
       <div className="lg" title="TENANT OS">TO</div>
-      <button className="nav" aria-current="page"><Monitor size={20} {...IC} />Kasir</button>
+      <button className="nav" aria-current={x.view === 'menu' ? 'page' : undefined} onClick={() => x.setView('menu')}><Monitor size={20} {...IC} />Kasir</button>
+      <button className="nav" aria-current={x.view === 'floor' ? 'page' : undefined} onClick={() => x.setView('floor')}><Armchair size={20} {...IC} />Meja</button>
       <button className="nav" onClick={() => x.setModal({ k: 'orders' })}>
         <ClipboardList size={20} {...IC} />Pesanan{open.data?.total ? <b className="num">{open.data.total}</b> : null}
       </button>
@@ -420,13 +470,20 @@ function OrderRail() {
           <span className="badge b-warn b-sq"><i />Belum bayar</span>
           <button className="iconbtn close" aria-label="Tutup pesanan" onClick={() => x.setSheet(false)}><ChevronDown size={18} {...IC} /></button>
         </div>
-        <div className="seg" role="group" aria-label="Tipe pesanan">
-          {TYPES.map(([k, l, I]) => (
-            <button key={k} aria-pressed={c.type === k} onClick={() => x.setCart({ type: k })}><I size={16} {...IC} />{l}</button>
-          ))}
-        </div>
+        {c.tableSessionId ? null : (
+          <div className="seg" role="group" aria-label="Tipe pesanan">
+            {TYPES.map(([k, l, I]) => (
+              <button key={k} aria-pressed={c.type === k} onClick={() => x.setCart({ type: k })}><I size={16} {...IC} />{l}</button>
+            ))}
+          </div>
+        )}
         <div className="ctx">
-          {c.type === 'dine_in' ? (
+          {c.tableSessionId ? (
+            <span className="tablechip">
+              <Armchair size={16} {...IC} />Meja {c.tableLabel}
+              <button onClick={() => x.setCart({ tableSessionId: null, label: c.label.startsWith('Meja') ? 'Baru' : c.label })} aria-label="Lepas dari meja"><X size={14} {...IC} /></button>
+            </span>
+          ) : c.type === 'dine_in' ? (
             <input className="field" aria-label="Meja" placeholder="No. meja" maxLength={20} value={c.tableLabel} onChange={(e) => x.setCart({ tableLabel: e.target.value })} />
           ) : (
             <select className="field" aria-label="Sumber" disabled><option>{c.type === 'delivery' ? 'Kurir / platform' : c.type === 'pickup' ? 'Ambil di counter' : 'Bawa pulang'}</option></select>
@@ -451,12 +508,23 @@ function OrderRail() {
         <Ledger />
         <div className="total"><span>Total</span><strong className="num" aria-live="polite" data-testid="cart-total">{x.priced.ok ? rp(x.priced.r.total) : 'Rp0'}</strong></div>
         {!x.priced.ok && c.lines.length ? <div className="err" role="alert"><AlertTriangle size={14} {...IC} />{x.priced.message}</div> : null}
-        <div className="acts">
-          <button className="btn" disabled={!c.lines.length} onClick={x.hold}><Pause size={16} {...IC} />Tahan</button>
-          <button className="btn pri" disabled={!c.lines.length || !x.priced.ok || !x.online} onClick={() => x.setModal({ k: 'pay', target: 'cart' })}>
-            Bayar {x.priced.ok && count ? rp(x.priced.r.total) : ''}
-          </button>
-        </div>
+        {c.tableSessionId ? (
+          <>
+            <div className="acts" style={{ gridTemplateColumns: 'auto auto minmax(0,1fr)' }}>
+              <button className="btn" disabled={!c.lines.length} onClick={x.hold}><Pause size={16} {...IC} />Tahan</button>
+              <button className="btn" disabled={!c.lines.length || !x.priced.ok || !x.online} onClick={() => x.setModal({ k: 'pay', target: 'cart' })}>Bayar</button>
+              <SendRound disabled={!c.lines.length || !x.priced.ok || !x.online} />
+            </div>
+            {x.menu.settings.kitchenTrigger === 'on_paid' ? <small className="muted" style={{ fontSize: 12 }}>Aturan outlet: dapur menerima pesanan setelah dibayar.</small> : null}
+          </>
+        ) : (
+          <div className="acts">
+            <button className="btn" disabled={!c.lines.length} onClick={x.hold}><Pause size={16} {...IC} />Tahan</button>
+            <button className="btn pri" disabled={!c.lines.length || !x.priced.ok || !x.online} onClick={() => x.setModal({ k: 'pay', target: 'cart' })}>
+              Bayar {x.priced.ok && count ? rp(x.priced.r.total) : ''}
+            </button>
+          </div>
+        )}
       </div>
     </aside>
   );
@@ -569,5 +637,28 @@ function ClearCart() {
     </div>
   ) : (
     <button className="linkbtn clr" style={{ color: 'var(--ink2)' }} onClick={() => setAsk(true)}><Trash2 size={16} {...IC} />Kosongkan</button>
+  );
+}
+
+function SendRound({ disabled }: { disabled: boolean }) {
+  const x = usePos();
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      className="btn pri"
+      disabled={disabled || busy}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          await x.sendRound();
+        } catch (e) {
+          if (!(e instanceof Error && e.message === 'cancelled')) toast.error(e instanceof Error ? e.message : 'Gagal mengirim pesanan');
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <Send size={16} {...IC} />{x.menu.settings.kitchenTrigger === 'on_paid' ? 'Simpan ke meja' : 'Kirim ke dapur'}
+    </button>
   );
 }

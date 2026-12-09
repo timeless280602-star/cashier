@@ -24,6 +24,7 @@ import {
 import { discountLabel, priceCart } from './cart';
 import { usePos, type Approver } from './context';
 import { Art } from './workstation';
+import { SplitModal } from './floor';
 
 const IC = { strokeWidth: 1.75, 'aria-hidden': true } as const;
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : 'Terjadi kesalahan');
@@ -55,6 +56,8 @@ function ModalSwitch() {
       return <OrdersModal />;
     case 'stock':
       return <StockModal />;
+    case 'split':
+      return <SplitModal order={m.order} />;
   }
 }
 

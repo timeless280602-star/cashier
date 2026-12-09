@@ -110,6 +110,7 @@ export interface Device {
   id: string;
   name: string;
   type: 'pos' | 'kds';
+  stationId: string | null;
   status: 'pending' | 'active' | 'revoked';
   lastSeenAt: string | null;
   activationExpiry: string | null;

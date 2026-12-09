@@ -41,6 +41,23 @@ Phase 2 adds:
 - `PAYMENT_PROVIDER` (`none` by default). `none` means cash only on the POS; QRIS/card buttons stay hidden. `mock` is a signed test gateway for development and is refused when `NODE_ENV=production`. A real provider adapter is added once the provider is chosen.
 - `MEDIA_DIR` (`/data/media` in compose, on the `media` volume): menu photos. Include this volume in backups.
 
+Phase 2+ replaces `PAYMENT_PROVIDER`: each business configures its own gateway (Midtrans or Xendit) in **Pengaturan bisnis → Pembayaran non-tunai**; keys are stored encrypted with `MFA_ENCRYPTION_KEY`. `PAYMENT_ALLOW_MOCK=true` enables the signed test gateway (refused in production). Set `PUBLIC_URL` (e.g. `https://pos.example.com`) so the settings page can show the webhook URL each business registers with its provider.
+
+Phase 3 adds real-time screens (KDS, table floor) over Socket.IO at `/api/v1/rt`, proxied through the web container like the rest of `/api`. The reverse proxy must pass WebSocket upgrades; if it does not, screens fall back to long-polling and still update, a little slower. Nginx:
+
+```nginx
+  location /api/v1/rt {
+    proxy_pass http://127.0.0.1:3100;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_read_timeout 75s;
+  }
+```
+
+Several API replicas share rooms through Redis (`@socket.io/redis-adapter`); with long-polling they would also need sticky sessions, so keep one API replica unless WebSockets are known to work end to end.
+
 ## Updating
 
 ```bash

@@ -31,6 +31,7 @@ const parseCookies = (header?: string) =>
 @Injectable()
 export class RealtimeService implements OnApplicationShutdown {
   private io?: Server;
+  private conns: { quit: () => Promise<unknown> }[] = [];
   private readonly log = new Logger('Realtime');
   constructor(
     @Inject(CONFIG) private readonly cfg: AppConfig,
@@ -43,13 +44,21 @@ export class RealtimeService implements OnApplicationShutdown {
     if (this.io) return;
     const io = new Server(http, {
       path: REALTIME_PATH,
+      // no trailing slash: the web app proxies /api/* through Next.js, which redirects "/rt/" to "/rt"
+      addTrailingSlash: false,
       serveClient: false,
       transports: ['polling', 'websocket'],
-      // cross-site WebSocket hijacking: only the web app's own origin may connect
-      allowRequest: (req, cb) => cb(null, req.headers.origin === this.cfg.WEB_ORIGIN),
+      // Cross-site WebSocket hijacking: only the web app's own origin may connect. Browsers omit
+      // Origin on same-origin GETs (the long-polling handshake), so those are accepted only when the
+      // browser itself vouches for them with Sec-Fetch-Site: same-origin.
+      allowRequest: (req, cb) => {
+        const origin = req.headers.origin;
+        cb(null, origin ? origin === this.cfg.WEB_ORIGIN : req.headers['sec-fetch-site'] === 'same-origin');
+      },
     });
     const pub = this.redis.client.duplicate();
     const sub = this.redis.client.duplicate();
+    this.conns = [pub, sub];
     io.adapter(createAdapter(pub, sub, { key: 'tos:rt' }));
     io.use(async (socket, next) => {
       try {
@@ -89,5 +98,7 @@ export class RealtimeService implements OnApplicationShutdown {
 
   async onApplicationShutdown() {
     await new Promise<void>((r) => (this.io ? this.io.close(() => r()) : r()));
+    // the adapter's own Redis connections keep the process alive otherwise
+    await Promise.allSettled(this.conns.map((c) => c.quit()));
   }
 }

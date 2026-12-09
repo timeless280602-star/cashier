@@ -8,6 +8,8 @@ import { RealtimeService } from '../../infra/realtime.service';
 import { AuditService } from '../audit/audit.service';
 import { requireOutlet } from './outlet';
 
+const KDS_WINDOW_MS = 12 * 3_600_000;
+
 const ctx = (a: TenantAuth) => ({ tenantId: a.tenant.id, userId: a.user.id });
 
 /**
@@ -99,13 +101,17 @@ export class KitchenService {
     return out;
   }
 
-  /** Open tickets of an outlet, optionally for one station, oldest first; plus the last few ready ones for recall. */
+  /**
+   * Open tickets of an outlet, optionally for one station, oldest first; plus the last few ready ones
+   * for recall. Tickets older than 12 hours are left out: nobody is cooking them any more, and an
+   * order nobody marked completed must not clog every screen the next day.
+   */
   async tickets(auth: TenantAuth, outletId: string, stationId: string | null | undefined) {
     return this.db.tenant(ctx(auth), async (tx) => {
       await requireOutlet(tx, outletId);
       const itemWhere: Prisma.OrderItemWhereInput = stationId ? { stationId } : {};
       const orders = await tx.order.findMany({
-        where: { outletId, sentToKitchenAt: { not: null }, fulfillmentStatus: { in: ['pending', 'preparing', 'ready'] }, items: { some: { ...itemWhere, status: { not: 'cancelled' } } } },
+        where: { outletId, sentToKitchenAt: { gte: new Date(Date.now() - KDS_WINDOW_MS) }, fulfillmentStatus: { in: ['pending', 'preparing', 'ready'] }, items: { some: { ...itemWhere, status: { not: 'cancelled' } } } },
         orderBy: { sentToKitchenAt: 'asc' },
         take: 120,
         include: { items: { where: itemWhere, orderBy: { position: 'asc' } } },

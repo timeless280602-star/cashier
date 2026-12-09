@@ -1,10 +1,12 @@
 'use client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
+import { usePathname } from 'next/navigation';
 import { Toaster } from 'sonner';
 import { ApiError } from '@/lib/api';
 
 export function Providers({ children }: { children: ReactNode }) {
+  const path = usePathname();
   const [qc] = useState(
     () =>
       new QueryClient({
@@ -20,7 +22,8 @@ export function Providers({ children }: { children: ReactNode }) {
   return (
     <QueryClientProvider client={qc}>
       {children}
-      <Toaster theme="dark" position="bottom-right" richColors closeButton />
+      {/* on the POS/KDS the bottom-right corner holds the pay and send buttons: toasts go on top */}
+      <Toaster theme="dark" position={path?.startsWith('/pos') ? 'top-center' : 'bottom-right'} richColors closeButton />
     </QueryClientProvider>
   );
 }

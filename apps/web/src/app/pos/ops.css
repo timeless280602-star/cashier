@@ -1,0 +1,134 @@
+/* Phase 3 operations surfaces inside .pos: KDS (K) and the table floor (F). Same tokens as concept A. */
+
+/* ----------------------------------------------------------------- KDS: 75/25 */
+.pos .K{display:grid;grid-template-columns:minmax(0,1fr) 300px;height:100%}
+.pos .K .kboard{display:flex;flex-direction:column;min-height:0}
+.pos .K .kstrip{display:flex;align-items:center;gap:14px;padding:12px 20px;background:var(--shell);color:var(--sink);white-space:nowrap}
+.pos .K .kstrip h1{margin:0;font-size:22px}
+.pos .K .kstrip .muted{color:var(--smut)}
+.pos .K .kclock{margin-left:auto;font-family:var(--font-display);font-weight:800;font-size:22px}
+.pos .K .klive{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;padding:4px 8px;border-radius:4px;background:var(--shell2);color:var(--warn)}
+.pos .K .klive.on{color:#8fd3a6}
+.pos .K .kempty{flex:1}
+.pos .K .ktickets{flex:1;min-height:0;overflow:auto;padding:16px;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));grid-auto-rows:max-content;gap:14px;align-content:start;align-items:start}
+.pos .tk{background:var(--surf);border:1px solid var(--line);border-radius:8px;overflow:hidden;display:flex;flex-direction:column}
+.pos .tk header{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 14px;background:var(--shell);color:var(--sink)}
+.pos .tk.warn header{background:#E8B04A;color:#2a1d05}
+.pos .tk.late header{background:var(--primary);color:var(--primary-ink)}
+.pos .tk .no{font-family:var(--font-display);font-weight:800;font-size:28px;letter-spacing:-.02em;line-height:1}
+.pos .tk .where{display:flex;flex-direction:column;line-height:1.2}
+.pos .tk .where b{font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pos .tk .where small{font-size:12px;opacity:.8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pos .tk .tm{display:inline-flex;align-items:center;gap:6px;font-family:var(--font-display);font-weight:800;font-size:22px}
+.pos .tk .tkflag{margin:0;padding:6px 14px;background:var(--warnb);color:var(--warn);font-size:13px;font-weight:700}
+.pos .tk .tknote{margin:0;padding:8px 14px;border-left:4px solid var(--copper);background:var(--cpt);font-size:15px;font-style:italic}
+.pos .tk ul{list-style:none;margin:0;padding:0;flex:1}
+.pos .tk li+li{border-top:1px solid var(--line)}
+.pos .ki{width:100%;display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:10px;align-items:start;text-align:left;padding:12px 14px;min-height:60px}
+.pos .ki:hover{background:var(--raised)}
+.pos .ki .kq{font-family:var(--font-display);font-weight:800;font-size:22px;line-height:1.1}
+.pos .ki .kn{font-size:18px;font-weight:600;line-height:1.25;display:flex;flex-direction:column;gap:2px}
+.pos .ki .kn small{font-size:14px;font-weight:500;color:var(--ink2)}
+.pos .ki .kn em{font-size:14px;font-weight:600;color:var(--primary-text);font-style:italic}
+.pos .ki .kn .kst{font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+.pos .ki .ks{display:inline-flex;align-items:center;gap:4px;font-size:13px;font-weight:700;padding:4px 8px;border-radius:4px;background:var(--band);color:var(--ink2);white-space:nowrap}
+.pos .ki.preparing{background:color-mix(in srgb,var(--infob) 55%,transparent)}
+.pos .ki.preparing .ks{background:var(--infob);color:var(--info)}
+.pos .ki.ready .kn{color:var(--ink2);text-decoration:line-through;text-decoration-thickness:2px}
+.pos .ki.ready .ks{background:var(--okb);color:var(--ok)}
+.pos .tk footer{display:flex;gap:8px;padding:10px 14px;border-top:1px solid var(--line2);background:var(--raised)}
+.pos .tk footer .btn{flex:1;min-height:52px;font-size:16px}
+.pos .K .kside{display:flex;flex-direction:column;gap:18px;padding:16px;background:var(--surf);border-left:1px solid var(--line);overflow:auto}
+.pos .K .kh{margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2)}
+.pos .K .kstations{display:grid;gap:6px}
+.pos .K .kstations button{min-height:48px;border:1px solid var(--line2);border-radius:6px;background:var(--raised);font-weight:600;display:flex;align-items:center;justify-content:space-between;padding:0 12px}
+.pos .K .kstations button small{font-size:11px;color:var(--ink2);font-weight:500}
+.pos .K .kstations button[aria-pressed=true]{background:var(--shell);color:var(--sink);border-color:var(--shell);box-shadow:inset 3px 0 0 var(--copper)}
+.pos .K .kbound{display:grid;gap:4px;margin:0;font-size:13px}
+.pos .K .kbound b{font-size:18px;font-family:var(--font-display)}
+.pos .K .kstats{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.pos .K .kstats div{display:flex;flex-direction:column;align-items:center;padding:10px 4px;background:var(--raised)}
+.pos .K .kstats div+div{border-left:1px solid var(--line)}
+.pos .K .kstats span{font-family:var(--font-display);font-weight:800;font-size:28px;line-height:1.1}
+.pos .K .kstats small{font-size:12px;color:var(--ink2)}
+.pos .K .kstats .late span{color:var(--bad)}
+.pos .K .krecall ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.pos .K .krecall li{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px}
+.pos .K .sp{flex:1}
+.pos .K .kfoot{display:grid;gap:8px}
+.pos .K .kfoot .btn[aria-pressed=true]{border-color:var(--copper)}
+.pos .K .kop{margin:4px 0 0;font-size:13px}
+@container pos (max-width:900px){
+.pos .K{grid-template-columns:minmax(0,1fr)}
+.pos .K .kside{border-left:0;border-top:1px solid var(--line);flex-direction:row;flex-wrap:wrap}
+.pos .K .ktickets{grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
+}
+
+/* ----------------------------------------------------------------- Floor: 70/30 inside the POS */
+.pos .A.floor{grid-template-columns:68px minmax(0,1fr) 400px}
+.pos .F{display:flex;flex-direction:column;min-height:0}
+.pos .F .fbar{display:flex;align-items:center;gap:12px;padding:10px 20px;background:var(--canvas);flex-wrap:wrap}
+.pos .F .fbar .seg{width:auto}
+.pos .F .fbar .seg button{padding:0 14px}
+.pos .F .legend{margin-left:auto;display:flex;gap:12px;font-size:12px;color:var(--ink2);flex-wrap:wrap}
+.pos .F .legend span{display:inline-flex;align-items:center;gap:6px}
+.pos .F .legend i{width:12px;height:12px;border-radius:3px;border:1px solid var(--line2);display:inline-block}
+.pos .F .legend .lfree{background:var(--surf)}
+.pos .F .legend .lbusy{background:var(--shell);border-color:var(--shell)}
+.pos .F .legend .lready{background:var(--okb);border-color:var(--ok)}
+.pos .F .legend .lres{background:var(--infob);border-color:var(--info)}
+.pos .F .canvas{flex:1;min-height:0;overflow:auto;padding:16px 20px 24px}
+.pos .F .plane{position:relative;background-color:var(--surf);background-image:radial-gradient(var(--line) 1px,transparent 1px);border:1px solid var(--line);border-radius:8px}
+.pos .tb{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:2px solid var(--line2);background:var(--raised);border-radius:8px;text-align:center;padding:4px;line-height:1.15;transition:box-shadow .12s}
+.pos .tb.round{border-radius:50%}
+.pos .tb .tl{font-family:var(--font-display);font-weight:800;font-size:18px}
+.pos .tb small{font-size:11px;color:var(--ink2);white-space:nowrap}
+.pos .tb.busy{background:var(--shell);color:var(--sink);border-color:var(--shell)}
+.pos .tb.busy small{color:var(--smut)}
+.pos .tb.ready{border-color:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 35%,transparent)}
+.pos .tb.res{border-color:var(--info);border-style:dashed}
+.pos .tb[aria-pressed=true]{box-shadow:0 0 0 3px var(--copper);border-color:var(--copper)}
+.pos .tb .tdot{position:absolute;top:-7px;right:-7px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:var(--ok);color:#fff;font-size:11px;font-weight:700;display:grid;place-items:center}
+.pos .F .flist{display:none}
+/* the inspector reuses the order rail frame */
+.pos .ti{display:flex;flex-direction:column;background:var(--surf);border-left:1px solid var(--line);min-height:0;height:100%}
+.pos .ti .tih{padding:14px 16px 12px;border-bottom:1px solid var(--line);display:grid;gap:6px}
+.pos .ti .tih .no{font-family:var(--font-display);font-weight:800;font-size:26px;letter-spacing:-.01em}
+.pos .ti .tih .sub{font-size:13px;color:var(--ink2);display:flex;gap:10px;flex-wrap:wrap}
+.pos .ti .tib{flex:1;min-height:0;overflow:auto;padding:12px 16px;display:grid;gap:12px;align-content:start}
+.pos .ti .round{border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.pos .ti .round>header{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--band);font-size:13px}
+.pos .ti .round>header b{font-family:var(--font-display);font-size:15px}
+.pos .ti .round>header .num.r{margin-left:auto;font-weight:700}
+.pos .ti .round ul{list-style:none;margin:0;padding:4px 0}
+.pos .ti .round li{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:8px;padding:5px 12px;font-size:13px;align-items:start}
+.pos .ti .round li .st{font-size:11px;font-weight:700;color:var(--ink2)}
+.pos .ti .round li .st.ready{color:var(--ok)}
+.pos .ti .round li .st.preparing{color:var(--info)}
+.pos .ti .round>footer{display:flex;gap:6px;padding:8px 12px;border-top:1px solid var(--line);flex-wrap:wrap}
+.pos .ti .tif{border-top:1px solid var(--line2);background:var(--raised);padding:12px 16px 14px;display:grid;gap:8px}
+.pos .ti .tif .g2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.pos .ti .tif .g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.pos .ti .guests{display:flex;align-items:center;gap:12px}
+.pos .ti .pick{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:6px}
+.pos .ti .pick button{min-height:48px;border:1px solid var(--line2);border-radius:6px;background:var(--raised);font-weight:700}
+.pos .ti .pick button:hover{border-color:var(--ink2)}
+.pos .ti .resv{border:1px dashed var(--info);background:var(--infob);border-radius:6px;padding:10px 12px;font-size:13px;display:grid;gap:6px}
+.pos .tablechip{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 12px;border-radius:6px;background:var(--shell);color:var(--sink);font-weight:700}
+.pos .tablechip button{font-size:12px;color:var(--smut);text-decoration:underline}
+/* split dialog rows */
+.pos .splitrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+@container pos (max-width:1340px){.pos .A.floor{grid-template-columns:64px minmax(0,1fr) 370px}}
+@container pos (max-width:1100px){.pos .A.floor{grid-template-columns:60px minmax(0,1fr) 340px}}
+@container pos (max-width:700px){
+.pos .A.floor{grid-template-columns:minmax(0,1fr)}
+.pos .F .canvas{display:none}
+.pos .F .flist{display:grid;gap:6px;padding:12px 14px;overflow:auto}
+.pos .F .flist button{display:flex;justify-content:space-between;align-items:center;min-height:52px;padding:0 14px;border:1px solid var(--line2);border-radius:6px;background:var(--raised);font-weight:600}
+.pos .F .flist button.busy{background:var(--shell);color:var(--sink)}
+.pos .ti{display:none}
+.pos .ti.open{display:flex;position:absolute;inset:0;z-index:40}
+}
+/* Tailwind preflight makes svg block-level; keep icons inline with their text */
+.pos .tb small,.pos .ti .tih .sub>span{display:inline-flex;align-items:center;gap:4px}
+.pos .ti .resv b{display:inline-flex;align-items:center;gap:6px}

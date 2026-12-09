@@ -28,3 +28,25 @@ semua tes/tindakan yang butuh bara dikumpulkan di akhir. Tidak ada deploy ke VPS
 ### Butuh bara / client nanti
 - Uji sandbox Midtrans/Xendit dengan akun sungguhan (kunci sandbox client) dan daftarkan URL webhook di dashboard provider.
 - Refund untuk pembayaran QRIS masih dicatat manual/tunai; refund lewat API provider belum.
+
+## Phase 3 — Operasional
+Laporan lengkap: `docs/phase-3-report.md`.
+
+### Improvisasi
+- Font di-host sendiri (bukan Google Fonts saat build): CI dan build di VPS tidak tergantung internet ke Google.
+- KDS menyembunyikan tiket yang terlupa > 12 jam.
+- Event `catalog`: toggle habis di satu kasir langsung terlihat di kasir lain.
+- "Bayar semua" di meja menggabungkan ronde belum bayar lalu membuka pembayaran.
+- KDS: daftar "Baru selesai" untuk mengembalikan tiket, bunyi tiket baru opsional, indikator Live/Polling.
+- Toast POS/KDS dipindah ke atas tengah agar tidak menutupi tombol bayar/kirim.
+
+### Bug ditemukan & diperbaiki
+- CI `next/font/google` gagal (respons Google Fonts tak terduga) → font lokal.
+- Socket.IO lewat proxy Next: redirect garis miring + handshake polling tanpa Origin → path tanpa slash, terima `Sec-Fetch-Site: same-origin` saja.
+- Outlet bisnis lain untuk owner "semua outlet" dijawab 200 kosong → 404.
+- Stasiun diarsipkan tetap default → dilepas.
+- Generator OpenAPI menggantung karena koneksi Redis adaptor → ditutup saat shutdown.
+
+### Butuh bara / client nanti
+- Pastikan reverse proxy VPS meneruskan WebSocket untuk `/api/v1/rt` (contoh Nginx di `docs/deployment.md`). Tanpa itu layar tetap jalan lewat polling, sedikit lebih lambat.
+- Coba layar KDS di tablet dapur sungguhan (jarak baca, sentuhan dengan tangan basah, bunyi).

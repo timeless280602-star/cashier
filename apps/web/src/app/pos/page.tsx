@@ -1,19 +1,21 @@
 'use client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Delete, Lock, LogOut } from 'lucide-react';
+import { Delete, Lock } from 'lucide-react';
 import { useState } from 'react';
 import { api, ApiError, type Me } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, Skeleton } from '@/components/ui/misc';
 import { Workstation } from '@/components/pos/workstation';
+import { Kds } from '@/components/kds/kds';
 import type { DeviceInfo } from '@/components/pos/context';
 import { cn } from '@/lib/utils';
 import './pos.css';
+import './ops.css';
 
 /**
  * A registered POS/KDS device: activation, staff picker and PIN pad, then the cashier workstation
- * (concept A "Service Atelier"). KDS devices keep the signed-in card until the KDS arrives in Phase 3.
+ * (concept A "Service Atelier") on a POS, or the kitchen/bar display on a KDS device.
  */
 export default function PosPage() {
   const qc = useQueryClient();
@@ -30,36 +32,7 @@ export default function PosPage() {
   };
   if (signedIn && d.device.type === 'pos')
     return <Workstation dev={d} operator={{ name: signedIn.user.name, permissions: signedIn.tenant?.permissions ?? [] }} onLock={lock} />;
-  if (signedIn)
-    return (
-      <Shell d={d} operator={signedIn.user.name}>
-        <section className="grid w-full max-w-3xl overflow-hidden rounded-lg border border-border bg-surface md:grid-cols-[minmax(0,1fr)_280px]" aria-label="Sesi kasir">
-          <div className="p-6 md:p-8">
-            <p className="text-sm text-muted">Masuk sebagai</p>
-            <h1 className="mt-1 text-[28px] font-bold leading-tight">{signedIn.user.name}</h1>
-            <dl className="mt-5 border-t border-border text-sm">
-              {[
-                ['Outlet', d.outlet.name],
-                ['Perangkat', d.device.name],
-                ['Mode', d.device.type === 'pos' ? 'Kasir' : 'Dapur/bar'],
-              ].map(([k, v]) => (
-                <div key={k} className="flex justify-between gap-4 border-b border-border py-2.5">
-                  <dt className="text-muted">{k}</dt>
-                  <dd className="font-semibold">{v}</dd>
-                </div>
-              ))}
-            </dl>
-            <p className="mt-5 border-l-[3px] border-copper bg-select px-4 py-3 text-sm">Layar dapur/bar (KDS) tersedia di Phase 3. Sesi PIN, outlet, dan perangkat sudah tercatat di audit log.</p>
-          </div>
-          <div className="flex flex-col justify-end gap-3 bg-shell p-6 text-shell-text">
-            <p className="text-sm text-shell-muted">Tinggalkan perangkat dengan aman. Staf berikutnya masuk dengan PIN masing-masing.</p>
-            <Button size="lg" className="w-full border-shell-line bg-shell-2 text-shell-text hover:border-shell-muted" onClick={async () => { await api.post('/auth/logout'); qc.invalidateQueries({ queryKey: ['me'] }); }}>
-              <LogOut className="h-4 w-4" /> Kunci layar
-            </Button>
-          </div>
-        </section>
-      </Shell>
-    );
+  if (signedIn && d.device.type === 'kds') return <Kds dev={d} operator={signedIn.user.name} onLock={lock} />;
   return <Shell d={d}><PinLogin d={d} onDone={() => qc.invalidateQueries({ queryKey: ['me'] })} /></Shell>;
 }
 

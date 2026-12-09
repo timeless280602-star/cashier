@@ -108,6 +108,8 @@ export class OperationsController {
         await tx.station.update({ where: { id }, data: rest });
         if (categoryIds) await this.setRoutes(tx, auth, id, s.outletId, categoryIds);
         if (b.status === 'archived') {
+          // an archived station neither receives routed items nor acts as the default
+          await tx.station.update({ where: { id }, data: { isDefault: false } });
           await tx.stationCategory.deleteMany({ where: { stationId: id } });
           await tx.device.updateMany({ where: { stationId: id }, data: { stationId: null } });
         }

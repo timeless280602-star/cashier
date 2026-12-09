@@ -20,6 +20,8 @@ export interface Cart {
   label: string;
   type: OrderType;
   tableLabel: string;
+  /** set when the order is a round for an open table: it is added to that table's bill */
+  tableSessionId?: string | null;
   customerName: string;
   lines: CartLine[];
   discount: Discount | null;
@@ -28,7 +30,7 @@ export interface Cart {
 
 let heldSeq = 0;
 export function emptyCart(type: OrderType = 'takeaway'): Cart {
-  return { clientRef: newKey(), orderId: null, label: `Baru-${(++heldSeq).toString().padStart(2, '0')}`, type, tableLabel: '', customerName: '', lines: [], discount: null };
+  return { clientRef: newKey(), orderId: null, label: `Baru-${(++heldSeq).toString().padStart(2, '0')}`, type, tableLabel: '', tableSessionId: null, customerName: '', lines: [], discount: null };
 }
 
 /** Name of options that change nothing are left out of the line summary (e.g. "Panas", "Normal"). */

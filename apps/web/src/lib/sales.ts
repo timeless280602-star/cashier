@@ -45,6 +45,9 @@ export interface PaymentRow {
 }
 export interface OrderItemRow {
   id: string;
+  /** kitchen state of this line (Phase 3) */
+  status: 'pending' | 'preparing' | 'ready' | 'cancelled';
+  stationId: string | null;
   productId: string;
   name: string;
   sku: string;
@@ -75,6 +78,9 @@ export interface OrderDetail {
   paymentStatus: PaymentStatus;
   fulfillmentStatus: FulfillmentStatus;
   sentToKitchenAt: string | null;
+  tableId?: string | null;
+  tableSessionId?: string | null;
+  completedAt?: string | null;
   gross: number;
   itemDiscount: number;
   subtotal: number;

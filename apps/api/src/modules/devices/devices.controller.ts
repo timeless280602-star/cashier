@@ -128,7 +128,7 @@ export class DevicesController {
       orderBy: { createdAt: 'asc' },
     });
     return {
-      device: { id: d.id, name: d.name, type: d.type },
+      device: { id: d.id, name: d.name, type: d.type, stationId: d.stationId },
       outlet: { id: d.outlet.id, name: d.outlet.name, code: d.outlet.code },
       tenant: { name: d.tenant.name, brandColor: d.tenant.brandColor },
       staff: staff.map((s) => ({ membershipId: s.id, name: s.user.name, roleName: s.role.name })),

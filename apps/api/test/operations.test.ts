@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { priceOrder } from '@tenant-os/domain';
 import { Client, createApp, inviteAndAccept, registerOwner } from './helpers';
 import { TEST_ENV } from './env';
+import { DbService } from '../src/infra/db.service';
 
 let app: INestApplication;
 let base: string;
@@ -65,16 +66,27 @@ async function order(pos: Client, lines: { productId: string; qty: number }[], e
   return r.body;
 }
 
-function socketFor(c: Client): Promise<Socket> {
+function socketFor(c: Client, headers: Record<string, string> = { Origin: TEST_ENV.WEB_ORIGIN! }, transports = ['websocket']): Promise<Socket> {
   // reuse the HTTP session cookie of this client
   const jar = (c.agent as any).jar;
   const cookie = jar.getCookies({ domain: '127.0.0.1', path: '/', secure: false, script: false }).toValueString?.() ?? '';
   return new Promise((resolve, reject) => {
-    const s = connect(base, { path: '/api/v1/rt', transports: ['websocket'], extraHeaders: { Origin: TEST_ENV.WEB_ORIGIN!, Cookie: cookie }, reconnection: false });
+    const s = connect(base, { path: '/api/v1/rt', addTrailingSlash: false, transports, extraHeaders: { ...headers, Cookie: cookie }, reconnection: false });
     s.on('connect', () => resolve(s));
     s.on('connect_error', reject);
   });
 }
+
+describe('real-time connection', () => {
+  it('only the web app itself may open a socket, and only with a session', async () => {
+    const r = await restaurant();
+    await expect(socketFor(r.kdsBar, { Origin: 'https://evil.example' })).rejects.toBeTruthy();
+    // a same-origin long-polling handshake carries no Origin; the browser marks it same-origin
+    (await socketFor(r.kdsBar, { 'Sec-Fetch-Site': 'same-origin' }, ['polling'])).close();
+    await expect(socketFor(r.kdsBar, { 'Sec-Fetch-Site': 'cross-site' }, ['polling'])).rejects.toBeTruthy();
+    await expect(socketFor(new Client(app), { Origin: TEST_ENV.WEB_ORIGIN! })).rejects.toBeTruthy();
+  });
+});
 
 describe('KDS routing and real-time', () => {
   it('drinks go to the Bar, food to the Kitchen; the Bar screen hears about a new order in < 2 s', async () => {
@@ -118,6 +130,16 @@ describe('KDS routing and real-time', () => {
     // recall the drink: back to preparing → the order is no longer ready
     const latte = o.items.find((i: any) => i.name === 'Kopi Susu');
     expect((await r.kdsBar.post(`/kds/items/${latte.id}`, { status: 'preparing' })).body.fulfillment).toBe('preparing');
+  });
+
+  it('tickets forgotten for more than 12 hours drop off the screens', async () => {
+    const r = await restaurant();
+    const old = await order(r.pos, [{ productId: r.ids.latte, qty: 1 }], { tableLabel: '1' });
+    const fresh = await order(r.pos, [{ productId: r.ids.latte, qty: 1 }], { tableLabel: '2' });
+    await app.get(DbService).system.order.update({ where: { id: old.id }, data: { sentToKitchenAt: new Date(Date.now() - 13 * 3_600_000) } });
+    const ids = (await r.kdsBar.get('/kds')).body.active.map((t: any) => t.orderId);
+    expect(ids).toContain(fresh.id);
+    expect(ids).not.toContain(old.id);
   });
 
   it('on-paid outlets send nothing to the kitchen until the order is paid', async () => {

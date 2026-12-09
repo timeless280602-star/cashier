@@ -21,6 +21,7 @@ import { DbService } from '../../infra/db.service';
 import { AuditService } from '../audit/audit.service';
 import { GatewayService } from '../sales/gateway.service';
 import { MenuService } from './menu.service';
+import { RealtimeService } from '../../infra/realtime.service';
 
 const ctx = (a: TenantAuth) => ({ tenantId: a.tenant.id, userId: a.user.id });
 
@@ -32,6 +33,7 @@ export class CatalogController {
     private readonly audit: AuditService,
     private readonly menu: MenuService,
     private readonly gateway: GatewayService,
+    private readonly rt: RealtimeService,
   ) {}
 
   // ------------------------------------------------------------ categories
@@ -195,6 +197,8 @@ export class CatalogController {
         update: { isAvailable: b.isAvailable },
       });
       await this.log(tx, auth, req, b.isAvailable ? 'catalog.marked_available' : 'catalog.marked_sold_out', 'product', b.productId, { outletId: b.outletId });
+      // other tills at the outlet refresh their menu so nobody sells what just ran out
+      this.rt.emitAfter(tx, auth.tenant.id, b.outletId, ['catalog'], { productId: b.productId });
       return { ok: true };
     });
   }

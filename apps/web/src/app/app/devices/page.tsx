@@ -4,6 +4,7 @@ import { MonitorSmartphone, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { api, type Device } from '@/lib/api';
+import type { Station } from '@/lib/operations';
 import { useFormErrors, useMe } from '@/lib/hooks';
 import { formatDateTime } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -45,7 +46,11 @@ export default function DevicesPage() {
               <tbody className="divide-y divide-border border-t border-border">
                 {list.data.map((d) => (
                   <tr key={d.id}>
-                    <td className="px-4 py-3"><p className="font-semibold">{d.name}</p><p className="text-xs text-muted">{d.type === 'pos' ? 'POS kasir' : 'KDS dapur/bar'}</p></td>
+                    <td className="px-4 py-3">
+                      <p className="font-semibold">{d.name}</p>
+                      <p className="text-xs text-muted">{d.type === 'pos' ? 'POS kasir' : 'KDS dapur/bar'}</p>
+                      {d.type === 'kds' && <KdsStation device={d} />}
+                    </td>
                     <td className="px-4 py-3">{d.outlet.name}</td>
                     <td className="px-4 py-3">{d.status === 'active' ? <Badge tone="success">Aktif</Badge> : <Badge tone="warning">Menunggu aktivasi</Badge>}</td>
                     <td className="px-4 py-3 text-xs text-muted">{d.lastSeenAt ? formatDateTime(d.lastSeenAt) : d.activationExpiry ? `Kode berlaku sampai ${formatDateTime(d.activationExpiry)}` : '-'}</td>
@@ -69,5 +74,26 @@ export default function DevicesPage() {
       </Dialog>
       <ConfirmDialog open={!!revoke} onOpenChange={(o) => !o && setRevoke(null)} title={`Cabut ${revoke?.name}?`} body="Semua sesi di perangkat ini langsung berakhir. Perangkat harus didaftarkan ulang untuk dipakai lagi." confirmLabel="Cabut perangkat" danger loading={rev.isPending} onConfirm={() => revoke && rev.mutate(revoke.id)} />
     </>
+  );
+}
+
+/** Locks a kitchen display to one station, or leaves it free to switch between stations. */
+function KdsStation({ device }: { device: Device }) {
+  const qc = useQueryClient();
+  const stations = useQuery({ queryKey: ['stations', device.outlet.id], queryFn: () => api.get<Station[]>(`/stations?outletId=${device.outlet.id}`) });
+  const set = useMutation({
+    mutationFn: (stationId: string | null) => api.patch(`/devices/${device.id}/station`, { stationId }),
+    onSuccess: () => { toast.success('Stasiun layar disimpan'); qc.invalidateQueries({ queryKey: ['devices'] }); },
+    onError: (e) => toast.error(e.message),
+  });
+  const active = (stations.data ?? []).filter((s) => s.status === 'active');
+  return (
+    <label className="mt-2 flex items-center gap-2 text-xs text-muted">
+      Stasiun
+      <Select aria-label={`Stasiun untuk ${device.name}`} className="h-8 w-auto py-0 text-xs" value={device.stationId ?? ''} disabled={set.isPending || stations.isLoading} onChange={(e) => set.mutate(e.target.value || null)}>
+        <option value="">Bebas pilih di layar</option>
+        {active.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+      </Select>
+    </label>
   );
 }

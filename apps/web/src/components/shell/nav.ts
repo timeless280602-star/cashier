@@ -1,4 +1,4 @@
-import { BookOpen, Building2, ClipboardList, Gauge, KeyRound, MonitorSmartphone, ReceiptText, Settings, ShieldCheck, Store, Users } from 'lucide-react';
+import { Armchair, BookOpen, Building2, CalendarClock, ChefHat, ClipboardList, Gauge, KeyRound, MonitorSmartphone, ReceiptText, Settings, ShieldCheck, Store, Users } from 'lucide-react';
 
 export interface NavItem {
   href: string;
@@ -10,7 +10,10 @@ export interface NavItem {
 export const NAV: NavItem[] = [
   { href: '/app', label: 'Ringkasan', icon: Gauge },
   { href: '/app/orders', label: 'Pesanan', icon: ReceiptText, perm: 'sales.read' },
+  { href: '/app/reservations', label: 'Reservasi', icon: CalendarClock, perm: 'reservations.manage' },
   { href: '/app/catalog', label: 'Katalog', icon: BookOpen, perm: 'catalog.manage' },
+  { href: '/app/floor', label: 'Denah meja', icon: Armchair, perm: 'floor.manage' },
+  { href: '/app/kitchen', label: 'Dapur & stasiun', icon: ChefHat, perm: 'floor.manage' },
   { href: '/app/outlets', label: 'Outlet', icon: Store },
   { href: '/app/staff', label: 'Staf', icon: Users, perm: 'member.read' },
   { href: '/app/roles', label: 'Role & izin', icon: KeyRound, perm: 'member.read' },
