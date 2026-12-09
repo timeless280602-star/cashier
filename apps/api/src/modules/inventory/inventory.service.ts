@@ -7,7 +7,8 @@ import { badRequest, conflict, forbidden, notFound } from '../../common/errors';
 import { AuditService } from '../audit/audit.service';
 import { StockLedger, dec3, dec4, milli, num, ymd, type ItemInfo } from './ledger.service';
 
-export const isUniqueViolation = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
+export const isUniqueViolation = (e: unknown) =>
+  e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
 const r3 = (m: number) => Math.round(m) / 1000;
 
 export interface LocationRow {
@@ -41,14 +42,36 @@ export class InventoryService {
   // ================================================================ locations
 
   /** Locations this member may work with: their outlets' stock, and warehouses for all-outlet members. */
-  async locations(tx: Tx, auth: TenantAuth, opts: { includeArchived?: boolean } = {}): Promise<LocationRow[]> {
-    const rows = await tx.$queryRaw<{ id: string; name: string; kind: 'outlet' | 'warehouse'; outlet_id: string | null; status: string; outlet_name: string | null; outlet_status: string | null }[]>`
+  async locations(
+    tx: Tx,
+    auth: TenantAuth,
+    opts: { includeArchived?: boolean; everyLocation?: boolean } = {},
+  ): Promise<(LocationRow & { accessible: boolean })[]> {
+    const rows = await tx.$queryRaw<
+      {
+        id: string;
+        name: string;
+        kind: 'outlet' | 'warehouse';
+        outlet_id: string | null;
+        status: string;
+        outlet_name: string | null;
+        outlet_status: string | null;
+      }[]
+    >`
       SELECT l.id, l.name, l.kind, l.outlet_id, l.status, o.name AS outlet_name, o.status AS outlet_status
       FROM stock_locations l LEFT JOIN outlets o ON o.id = l.outlet_id
       ORDER BY l.kind DESC, COALESCE(o.name, l.name)`;
+    // a transfer request may name any location of the business as its other end (e.g. the central warehouse)
     return rows
-      .filter((r) => this.canUse(auth, { kind: r.kind, outletId: r.outlet_id }))
-      .map((r) => ({ id: r.id, name: r.outlet_name ?? r.name, kind: r.kind, outletId: r.outlet_id, status: r.kind === 'outlet' ? (r.outlet_status === 'active' ? 'active' : 'archived') : r.status }))
+      .map((r) => ({
+        id: r.id,
+        name: r.outlet_name ?? r.name,
+        kind: r.kind,
+        outletId: r.outlet_id,
+        status: r.kind === 'outlet' ? (r.outlet_status === 'active' ? 'active' : 'archived') : r.status,
+        accessible: this.canUse(auth, { kind: r.kind, outletId: r.outlet_id }),
+      }))
+      .filter((r) => opts.everyLocation || r.accessible)
       .filter((r) => opts.includeArchived || r.status === 'active');
   }
 
@@ -67,7 +90,18 @@ export class InventoryService {
 
   // ================================================================ items
 
-  itemOut(i: { id: string; name: string; sku: string; kind: string; baseUnit: string; standardCost: Prisma.Decimal; trackBatches: boolean; note: string | null; status: string; units?: { name: string; factor: Prisma.Decimal }[] }) {
+  itemOut(i: {
+    id: string;
+    name: string;
+    sku: string;
+    kind: string;
+    baseUnit: string;
+    standardCost: Prisma.Decimal;
+    trackBatches: boolean;
+    note: string | null;
+    status: string;
+    units?: { name: string; factor: Prisma.Decimal }[];
+  }) {
     return {
       id: i.id,
       name: i.name,
@@ -94,11 +128,21 @@ export class InventoryService {
           standardCost: dec4(body.standardCost),
           trackBatches: body.trackBatches,
           note: body.note ?? null,
-          units: { create: body.units.map((u) => ({ name: u.name, factor: dec3(Math.round(u.factor * 1000)) })) },
+          units: {
+            create: body.units.map((u) => ({ name: u.name, factor: dec3(Math.round(u.factor * 1000)) })),
+          },
         },
         include: { units: true },
       });
-      await this.audit.log(tx, { tenantId: auth.tenant.id, actorUserId: auth.user.id, action: 'inventory.item_created', entityType: 'inventory_item', entityId: it.id, data: { name: it.name, sku: it.sku, baseUnit: it.baseUnit }, ip });
+      await this.audit.log(tx, {
+        tenantId: auth.tenant.id,
+        actorUserId: auth.user.id,
+        action: 'inventory.item_created',
+        entityType: 'inventory_item',
+        entityId: it.id,
+        data: { name: it.name, sku: it.sku, baseUnit: it.baseUnit },
+        ip,
+      });
       return this.itemOut(it);
     } catch (e) {
       if (isUniqueViolation(e)) throw conflict('SKU_TAKEN', `Kode ${body.sku} sudah dipakai bahan lain`);
@@ -106,7 +150,22 @@ export class InventoryService {
     }
   }
 
-  async updateItem(tx: Tx, auth: TenantAuth, id: string, body: { name?: string; sku?: string; kind?: string; standardCost?: number; trackBatches?: boolean; note?: string | null; status?: 'active' | 'archived'; units?: { name: string; factor: number }[] }, ip?: string) {
+  async updateItem(
+    tx: Tx,
+    auth: TenantAuth,
+    id: string,
+    body: {
+      name?: string;
+      sku?: string;
+      kind?: string;
+      standardCost?: number;
+      trackBatches?: boolean;
+      note?: string | null;
+      status?: 'active' | 'archived';
+      units?: { name: string; factor: number }[];
+    },
+    ip?: string,
+  ) {
     const cur = await tx.inventoryItem.findUnique({ where: { id }, include: { units: true } });
     if (!cur) throw notFound('Bahan');
     try {
@@ -129,21 +188,48 @@ export class InventoryService {
     if (body.units) {
       // units only describe how quantities are typed in; stored quantities are always in the base unit
       await tx.inventoryItemUnit.deleteMany({ where: { itemId: id } });
-      if (body.units.length) await tx.inventoryItemUnit.createMany({ data: body.units.map((u) => ({ tenantId: auth.tenant.id, itemId: id, name: u.name, factor: dec3(Math.round(u.factor * 1000)) })) });
+      if (body.units.length)
+        await tx.inventoryItemUnit.createMany({
+          data: body.units.map((u) => ({
+            tenantId: auth.tenant.id,
+            itemId: id,
+            name: u.name,
+            factor: dec3(Math.round(u.factor * 1000)),
+          })),
+        });
     }
     const changed: Record<string, unknown> = {};
-    for (const k of ['name', 'sku', 'kind', 'trackBatches', 'note', 'status'] as const) if (body[k] !== undefined && body[k] !== cur[k]) changed[k] = { from: cur[k], to: body[k] };
-    if (body.standardCost !== undefined && body.standardCost !== num(cur.standardCost)) changed.standardCost = { from: num(cur.standardCost), to: body.standardCost };
+    for (const k of ['name', 'sku', 'kind', 'trackBatches', 'note', 'status'] as const)
+      if (body[k] !== undefined && body[k] !== cur[k]) changed[k] = { from: cur[k], to: body[k] };
+    if (body.standardCost !== undefined && body.standardCost !== num(cur.standardCost))
+      changed.standardCost = { from: num(cur.standardCost), to: body.standardCost };
     if (body.units) changed.units = body.units;
-    await this.audit.log(tx, { tenantId: auth.tenant.id, actorUserId: auth.user.id, action: 'inventory.item_updated', entityType: 'inventory_item', entityId: id, data: changed as Prisma.InputJsonObject, ip });
-    return this.itemOut(await tx.inventoryItem.findUniqueOrThrow({ where: { id }, include: { units: true } }));
+    await this.audit.log(tx, {
+      tenantId: auth.tenant.id,
+      actorUserId: auth.user.id,
+      action: 'inventory.item_updated',
+      entityType: 'inventory_item',
+      entityId: id,
+      data: changed as Prisma.InputJsonObject,
+      ip,
+    });
+    return this.itemOut(
+      await tx.inventoryItem.findUniqueOrThrow({ where: { id }, include: { units: true } }),
+    );
   }
 
   async listItems(tx: Tx, f: { status?: string; q?: string }) {
     const rows = await tx.inventoryItem.findMany({
       where: {
         ...(f.status === 'all' ? {} : { status: f.status === 'archived' ? 'archived' : 'active' }),
-        ...(f.q ? { OR: [{ name: { contains: f.q, mode: 'insensitive' } }, { sku: { contains: f.q, mode: 'insensitive' } }] } : {}),
+        ...(f.q
+          ? {
+              OR: [
+                { name: { contains: f.q, mode: 'insensitive' } },
+                { sku: { contains: f.q, mode: 'insensitive' } },
+              ],
+            }
+          : {}),
       },
       orderBy: { name: 'asc' },
       include: { units: { orderBy: { factor: 'asc' } } },
@@ -156,35 +242,85 @@ export class InventoryService {
   }
 
   async createLocation(tx: Tx, auth: TenantAuth, name: string, ip?: string) {
-    if (!auth.tenant.allOutlets) throw forbidden('Gudang pusat hanya bisa dibuat oleh pengguna dengan akses semua outlet');
+    if (!auth.tenant.allOutlets)
+      throw forbidden('Gudang pusat hanya bisa dibuat oleh pengguna dengan akses semua outlet');
     const l = await tx.stockLocation.create({ data: { tenantId: auth.tenant.id, name, kind: 'warehouse' } });
-    await this.audit.log(tx, { tenantId: auth.tenant.id, actorUserId: auth.user.id, action: 'inventory.location_created', entityType: 'stock_location', entityId: l.id, data: { name }, ip });
+    await this.audit.log(tx, {
+      tenantId: auth.tenant.id,
+      actorUserId: auth.user.id,
+      action: 'inventory.location_created',
+      entityType: 'stock_location',
+      entityId: l.id,
+      data: { name },
+      ip,
+    });
     return { id: l.id, name: l.name, kind: l.kind, outletId: null, status: l.status };
   }
 
-  async updateLocation(tx: Tx, auth: TenantAuth, id: string, body: { name?: string; status?: 'active' | 'archived' }, ip?: string) {
+  async updateLocation(
+    tx: Tx,
+    auth: TenantAuth,
+    id: string,
+    body: { name?: string; status?: 'active' | 'archived' },
+    ip?: string,
+  ) {
     const l = await tx.stockLocation.findUnique({ where: { id } });
     if (!l || !this.canUse(auth, l)) throw notFound('Lokasi stok');
-    if (l.kind === 'outlet') throw badRequest('OUTLET_LOCATION', 'Lokasi stok outlet mengikuti nama dan status outletnya');
+    if (l.kind === 'outlet')
+      throw badRequest('OUTLET_LOCATION', 'Lokasi stok outlet mengikuti nama dan status outletnya');
     if (body.status === 'archived') {
       const left = await tx.stockBalance.count({ where: { locationId: id, qty: { not: 0 } } });
-      if (left) throw conflict('LOCATION_NOT_EMPTY', 'Gudang masih berisi stok. Transfer atau koreksi dulu sampai kosong.');
+      if (left)
+        throw conflict(
+          'LOCATION_NOT_EMPTY',
+          'Gudang masih berisi stok. Transfer atau koreksi dulu sampai kosong.',
+        );
     }
     const u = await tx.stockLocation.update({ where: { id }, data: body });
-    await this.audit.log(tx, { tenantId: auth.tenant.id, actorUserId: auth.user.id, action: 'inventory.location_updated', entityType: 'stock_location', entityId: id, data: body, ip });
+    await this.audit.log(tx, {
+      tenantId: auth.tenant.id,
+      actorUserId: auth.user.id,
+      action: 'inventory.location_updated',
+      entityType: 'stock_location',
+      entityId: id,
+      data: body,
+      ip,
+    });
     return { id: u.id, name: u.name, kind: u.kind, outletId: null, status: u.status };
   }
 
-  async setRule(tx: Tx, auth: TenantAuth, body: { locationId: string; itemId: string; reorderPoint: number; parLevel: number } | { locationId: string; itemId: string; remove: true }, ip?: string) {
+  async setRule(
+    tx: Tx,
+    auth: TenantAuth,
+    body:
+      | { locationId: string; itemId: string; reorderPoint: number; parLevel: number }
+      | { locationId: string; itemId: string; remove: true },
+    ip?: string,
+  ) {
     await this.location(tx, auth, body.locationId);
     if ('remove' in body) {
       await tx.reorderRule.deleteMany({ where: { locationId: body.locationId, itemId: body.itemId } });
     } else {
       await this.loadItems(tx, [body.itemId]);
-      const data = { reorderPoint: dec3(Math.round(body.reorderPoint * 1000)), parLevel: dec3(Math.round(body.parLevel * 1000)) };
-      await tx.reorderRule.upsert({ where: { locationId_itemId: { locationId: body.locationId, itemId: body.itemId } }, create: { tenantId: auth.tenant.id, locationId: body.locationId, itemId: body.itemId, ...data }, update: data });
+      const data = {
+        reorderPoint: dec3(Math.round(body.reorderPoint * 1000)),
+        parLevel: dec3(Math.round(body.parLevel * 1000)),
+      };
+      await tx.reorderRule.upsert({
+        where: { locationId_itemId: { locationId: body.locationId, itemId: body.itemId } },
+        create: { tenantId: auth.tenant.id, locationId: body.locationId, itemId: body.itemId, ...data },
+        update: data,
+      });
     }
-    await this.audit.log(tx, { tenantId: auth.tenant.id, actorUserId: auth.user.id, action: 'inventory.reorder_rule', entityType: 'inventory_item', entityId: body.itemId, data: body as unknown as Prisma.InputJsonObject, ip });
+    await this.audit.log(tx, {
+      tenantId: auth.tenant.id,
+      actorUserId: auth.user.id,
+      action: 'inventory.reorder_rule',
+      entityType: 'inventory_item',
+      entityId: body.itemId,
+      data: body as unknown as Prisma.InputJsonObject,
+      ip,
+    });
     return { ok: true };
   }
 
@@ -197,7 +333,20 @@ export class InventoryService {
   async stock(tx: Tx, auth: TenantAuth, locationId: string) {
     const loc = await this.location(tx, auth, locationId);
     const rows = await tx.$queryRaw<
-      { id: string; name: string; sku: string; kind: string; base_unit: BaseUnit; standard_cost: Prisma.Decimal; track_batches: boolean; qty: Prisma.Decimal | null; avg_cost: Prisma.Decimal | null; updated_at: Date | null; reorder_point: Prisma.Decimal | null; par_level: Prisma.Decimal | null }[]
+      {
+        id: string;
+        name: string;
+        sku: string;
+        kind: string;
+        base_unit: BaseUnit;
+        standard_cost: Prisma.Decimal;
+        track_batches: boolean;
+        qty: Prisma.Decimal | null;
+        avg_cost: Prisma.Decimal | null;
+        updated_at: Date | null;
+        reorder_point: Prisma.Decimal | null;
+        par_level: Prisma.Decimal | null;
+      }[]
     >`
       SELECT i.id, i.name, i.sku, i.kind, i.base_unit, i.standard_cost, i.track_batches, b.qty, b.avg_cost, b.updated_at, r.reorder_point, r.par_level
       FROM inventory_items i
@@ -215,7 +364,9 @@ export class InventoryService {
       SELECT item_id, MIN(expires_on) AS next_expiry, COALESCE(SUM(qty_remaining) FILTER (WHERE expires_on <= current_date + 3), 0) AS expiring
       FROM stock_batches WHERE location_id = ${locationId}::uuid AND qty_remaining > 0 AND expires_on IS NOT NULL
       GROUP BY item_id`;
-    const expBy = new Map(exp.map((e) => [e.item_id, { next: ymd(e.next_expiry), expiring: milli(e.expiring) }]));
+    const expBy = new Map(
+      exp.map((e) => [e.item_id, { next: ymd(e.next_expiry), expiring: milli(e.expiring) }]),
+    );
     const now = Date.now();
     let totalValue = 0;
     const counts = { low: 0, negative: 0, expiring: 0 };
@@ -262,7 +413,11 @@ export class InventoryService {
         updatedAt: r.updated_at,
       };
     });
-    return { location: { id: loc.id, kind: loc.kind, outletId: loc.outletId }, items, totals: { value: totalValue, items: items.length, ...counts } };
+    return {
+      location: { id: loc.id, kind: loc.kind, outletId: loc.outletId },
+      items,
+      totals: { value: totalValue, items: items.length, ...counts },
+    };
   }
 
   /** Ingredients promised to open orders that have not left stock yet (released when an order is cancelled). */
@@ -286,38 +441,94 @@ export class InventoryService {
     if (!item) throw notFound('Bahan');
     const bal = await tx.stockBalance.findUnique({ where: { locationId_itemId: { locationId, itemId } } });
     const rule = await tx.reorderRule.findUnique({ where: { locationId_itemId: { locationId, itemId } } });
-    const batches = await tx.stockBatch.findMany({ where: { locationId, itemId, qtyRemaining: { gt: 0 } }, orderBy: [{ expiresOn: { sort: 'asc', nulls: 'last' } }, { receivedAt: 'asc' }] });
+    const batches = await tx.stockBatch.findMany({
+      where: { locationId, itemId, qtyRemaining: { gt: 0 } },
+      orderBy: [{ expiresOn: { sort: 'asc', nulls: 'last' } }, { receivedAt: 'asc' }],
+    });
     const movements = await this.movements(tx, auth, { locationId, itemId, page: 1, pageSize: 30 });
     const locs = await this.locations(tx, auth);
-    const elsewhere = await tx.stockBalance.findMany({ where: { itemId, locationId: { in: locs.map((l) => l.id) } } });
+    const elsewhere = await tx.stockBalance.findMany({
+      where: { itemId, locationId: { in: locs.map((l) => l.id) } },
+    });
     return {
       item: this.itemOut(item),
-      balance: { qty: r3(milli(bal?.qty)), avgCost: num(bal?.avgCost) > 0 ? num(bal?.avgCost) : num(item.standardCost), costIsStandard: !(num(bal?.avgCost) > 0) },
+      balance: {
+        qty: r3(milli(bal?.qty)),
+        avgCost: num(bal?.avgCost) > 0 ? num(bal?.avgCost) : num(item.standardCost),
+        costIsStandard: !(num(bal?.avgCost) > 0),
+      },
       rule: rule ? { reorderPoint: num(rule.reorderPoint), parLevel: num(rule.parLevel) } : null,
-      batches: batches.map((b) => ({ id: b.id, code: b.code, expiresOn: b.expiresOn ? ymd(b.expiresOn) : null, qtyReceived: num(b.qtyReceived), qtyRemaining: num(b.qtyRemaining), unitCost: num(b.unitCost), receivedAt: b.receivedAt })),
+      batches: batches.map((b) => ({
+        id: b.id,
+        code: b.code,
+        expiresOn: b.expiresOn ? ymd(b.expiresOn) : null,
+        qtyReceived: num(b.qtyReceived),
+        qtyRemaining: num(b.qtyRemaining),
+        unitCost: num(b.unitCost),
+        receivedAt: b.receivedAt,
+      })),
       movements: movements.items,
-      locations: locs.map((l) => ({ id: l.id, name: l.name, kind: l.kind, qty: r3(milli(elsewhere.find((e) => e.locationId === l.id)?.qty)) })),
+      locations: locs.map((l) => ({
+        id: l.id,
+        name: l.name,
+        kind: l.kind,
+        qty: r3(milli(elsewhere.find((e) => e.locationId === l.id)?.qty)),
+      })),
     };
   }
 
   // ================================================================ ledger view
 
-  async movements(tx: Tx, auth: TenantAuth, f: { locationId?: string; itemId?: string; kind?: string; from?: string; to?: string; page: number; pageSize: number }) {
+  async movements(
+    tx: Tx,
+    auth: TenantAuth,
+    f: {
+      locationId?: string;
+      itemId?: string;
+      kind?: string;
+      from?: string;
+      to?: string;
+      page: number;
+      pageSize: number;
+    },
+  ) {
     const locs = await this.locations(tx, auth, { includeArchived: true });
-    const allowed = f.locationId ? (locs.some((l) => l.id === f.locationId) ? [f.locationId] : []) : locs.map((l) => l.id);
+    const allowed = f.locationId
+      ? locs.some((l) => l.id === f.locationId)
+        ? [f.locationId]
+        : []
+      : locs.map((l) => l.id);
     if (f.locationId && !allowed.length) throw forbidden('Lokasi stok di luar akses Anda');
     const where: Prisma.StockMovementWhereInput = {
       locationId: { in: allowed },
       ...(f.itemId ? { itemId: f.itemId } : {}),
       ...(f.kind ? { kind: f.kind as Prisma.StockMovementWhereInput['kind'] } : {}),
-      ...(f.from || f.to ? { createdAt: { ...(f.from ? { gte: new Date(f.from) } : {}), ...(f.to ? { lt: new Date(f.to) } : {}) } } : {}),
+      ...(f.from || f.to
+        ? {
+            createdAt: {
+              ...(f.from ? { gte: new Date(f.from) } : {}),
+              ...(f.to ? { lt: new Date(f.to) } : {}),
+            },
+          }
+        : {}),
     };
     const [total, rows] = await Promise.all([
       tx.stockMovement.count({ where }),
-      tx.stockMovement.findMany({ where, orderBy: { id: 'desc' }, skip: (f.page - 1) * f.pageSize, take: f.pageSize }),
+      tx.stockMovement.findMany({
+        where,
+        orderBy: { id: 'desc' },
+        skip: (f.page - 1) * f.pageSize,
+        take: f.pageSize,
+      }),
     ]);
-    const items = await this.ledger.items(tx, rows.map((r) => r.itemId));
-    const users = await this.userNames(tx, rows.map((r) => r.createdBy).filter((x): x is string => !!x));
+    const items = await this.ledger.items(
+      tx,
+      rows.map((r) => r.itemId),
+    );
+    const users = await this.userNames(
+      tx,
+      rows.map((r) => r.createdBy).filter((x): x is string => !!x),
+    );
     const sources = await this.sourceLabels(tx, rows);
     const locName = new Map(locs.map((l) => [l.id, l.name]));
     return {
@@ -328,7 +539,11 @@ export class InventoryService {
         id: Number(r.id),
         createdAt: r.createdAt,
         location: { id: r.locationId, name: locName.get(r.locationId) ?? '—' },
-        item: { id: r.itemId, name: items.get(r.itemId)?.name ?? '—', unit: items.get(r.itemId)?.baseUnit ?? '' },
+        item: {
+          id: r.itemId,
+          name: items.get(r.itemId)?.name ?? '—',
+          unit: items.get(r.itemId)?.baseUnit ?? '',
+        },
         kind: r.kind,
         kindLabel: KIND_LABEL[r.kind] ?? r.kind,
         qty: num(r.qty),
@@ -338,7 +553,11 @@ export class InventoryService {
         negative: r.negative,
         note: r.note,
         batches: r.batches,
-        source: { type: r.sourceType, id: r.sourceId, label: sources.get(`${r.sourceType}:${r.sourceId}`) ?? null },
+        source: {
+          type: r.sourceType,
+          id: r.sourceId,
+          label: sources.get(`${r.sourceType}:${r.sourceId}`) ?? null,
+        },
         createdBy: r.createdBy ? (users.get(r.createdBy) ?? null) : null,
       })),
     };
@@ -349,41 +568,84 @@ export class InventoryService {
     const ids = (t: string) => [...new Set(rows.filter((r) => r.sourceType === t).map((r) => r.sourceId))];
     const oi = ids('order_item');
     if (oi.length) {
-      const its = await tx.orderItem.findMany({ where: { id: { in: oi } }, select: { id: true, name: true, qty: true, orderId: true } });
-      const ords = await tx.order.findMany({ where: { id: { in: [...new Set(its.map((i) => i.orderId))] } }, select: { id: true, number: true } });
-      for (const i of its) out.set(`order_item:${i.id}`, `#${String(ords.find((o) => o.id === i.orderId)?.number ?? 0).padStart(4, '0')} · ${i.qty}× ${i.name}`);
+      const its = await tx.orderItem.findMany({
+        where: { id: { in: oi } },
+        select: { id: true, name: true, qty: true, orderId: true },
+      });
+      const ords = await tx.order.findMany({
+        where: { id: { in: [...new Set(its.map((i) => i.orderId))] } },
+        select: { id: true, number: true },
+      });
+      for (const i of its)
+        out.set(
+          `order_item:${i.id}`,
+          `#${String(ords.find((o) => o.id === i.orderId)?.number ?? 0).padStart(4, '0')} · ${i.qty}× ${i.name}`,
+        );
     }
     const rc = ids('receipt');
     if (rc.length)
-      for (const g of await tx.goodsReceipt.findMany({ where: { id: { in: rc } }, select: { id: true, kind: true, supplierName: true, reference: true } }))
-        out.set(`receipt:${g.id}`, [g.kind === 'opening' ? 'Saldo awal' : 'Terima', g.supplierName, g.reference].filter(Boolean).join(' · '));
+      for (const g of await tx.goodsReceipt.findMany({
+        where: { id: { in: rc } },
+        select: { id: true, kind: true, supplierName: true, reference: true },
+      }))
+        out.set(
+          `receipt:${g.id}`,
+          [g.kind === 'opening' ? 'Saldo awal' : 'Terima', g.supplierName, g.reference]
+            .filter(Boolean)
+            .join(' · '),
+        );
     const tr = ids('transfer');
-    if (tr.length) for (const t of await tx.stockTransfer.findMany({ where: { id: { in: tr } }, select: { id: true, number: true } })) out.set(`transfer:${t.id}`, `TRF-${String(t.number).padStart(4, '0')}`);
+    if (tr.length)
+      for (const t of await tx.stockTransfer.findMany({
+        where: { id: { in: tr } },
+        select: { id: true, number: true },
+      }))
+        out.set(`transfer:${t.id}`, `TRF-${String(t.number).padStart(4, '0')}`);
     const ct = ids('count');
-    if (ct.length) for (const c of await tx.stockCount.findMany({ where: { id: { in: ct } }, select: { id: true, number: true } })) out.set(`count:${c.id}`, `Opname #${c.number}`);
+    if (ct.length)
+      for (const c of await tx.stockCount.findMany({
+        where: { id: { in: ct } },
+        select: { id: true, number: true },
+      }))
+        out.set(`count:${c.id}`, `Opname #${c.number}`);
     const ws = ids('waste');
-    if (ws.length) for (const w of await tx.wasteRecord.findMany({ where: { id: { in: ws } }, select: { id: true, reason: true } })) out.set(`waste:${w.id}`, WASTE_LABEL[w.reason] ?? w.reason);
+    if (ws.length)
+      for (const w of await tx.wasteRecord.findMany({
+        where: { id: { in: ws } },
+        select: { id: true, reason: true },
+      }))
+        out.set(`waste:${w.id}`, WASTE_LABEL[w.reason] ?? w.reason);
     return out;
   }
 
   async userNames(tx: Tx, ids: string[]) {
     const uniq = [...new Set(ids)];
     if (!uniq.length) return new Map<string, string>();
-    const rows = await tx.$queryRaw<{ id: string; name: string }[]>`SELECT id, name FROM users WHERE id = ANY(${uniq}::uuid[])`;
+    const rows = await tx.$queryRaw<
+      { id: string; name: string }[]
+    >`SELECT id, name FROM users WHERE id = ANY(${uniq}::uuid[])`;
     return new Map(rows.map((r) => [r.id, r.name]));
   }
 
   // ================================================================ receipts (no purchase order yet) and opening stock
 
   async receive(tx: Tx, auth: TenantAuth, body: ReceiptInput, ip?: string) {
-    const prior = await tx.goodsReceipt.findUnique({ where: { tenantId_clientRef: { tenantId: auth.tenant.id, clientRef: body.clientRef } } });
+    const prior = await tx.goodsReceipt.findUnique({
+      where: { tenantId_clientRef: { tenantId: auth.tenant.id, clientRef: body.clientRef } },
+    });
     if (prior) return { id: prior.id, replayed: true };
     await this.location(tx, auth, body.locationId);
-    const items = await this.loadItems(tx, body.lines.map((l) => l.itemId));
+    const items = await this.loadItems(
+      tx,
+      body.lines.map((l) => l.itemId),
+    );
     const lines = body.lines.map((l, position) => {
       const it = items.get(l.itemId)!;
       const q = enteredToMilli(l.qty, l.unit, it.baseUnit, it.units);
-      if (q === null || q <= 0) throw badRequest('UNKNOWN_UNIT', `${it.name}: satuan "${l.unit}" tidak dikenal`, { lineIndex: position });
+      if (q === null || q <= 0)
+        throw badRequest('UNKNOWN_UNIT', `${it.name}: satuan "${l.unit}" tidak dikenal`, {
+          lineIndex: position,
+        });
       const value = Math.round(l.qty * l.unitPrice);
       return { l, it, position, qMilli: q, value, unitCost: value / (q / 1000) };
     });
@@ -426,16 +688,42 @@ export class InventoryService {
         batch: { code: x.l.batchCode ?? null, expiresOn: x.l.expiresOn ?? null },
         createdBy: auth.user.id,
       });
-    await this.audit.log(tx, { tenantId: auth.tenant.id, actorUserId: auth.user.id, action: body.kind === 'opening' ? 'inventory.opening' : 'inventory.received', entityType: 'goods_receipt', entityId: doc.id, data: { locationId: body.locationId, lines: lines.length, total, supplier: body.supplierName ?? null }, ip });
-    await tx.outboxEvent.create({ data: { tenantId: auth.tenant.id, type: body.kind === 'opening' ? 'stock.opening' : 'stock.received', aggregateId: doc.id, payload: { locationId: body.locationId, total } } });
+    await this.audit.log(tx, {
+      tenantId: auth.tenant.id,
+      actorUserId: auth.user.id,
+      action: body.kind === 'opening' ? 'inventory.opening' : 'inventory.received',
+      entityType: 'goods_receipt',
+      entityId: doc.id,
+      data: { locationId: body.locationId, lines: lines.length, total, supplier: body.supplierName ?? null },
+      ip,
+    });
+    await tx.outboxEvent.create({
+      data: {
+        tenantId: auth.tenant.id,
+        type: body.kind === 'opening' ? 'stock.opening' : 'stock.received',
+        aggregateId: doc.id,
+        payload: { locationId: body.locationId, total },
+      },
+    });
     return { id: doc.id, total };
   }
 
   async receipts(tx: Tx, auth: TenantAuth, locationId: string) {
     await this.location(tx, auth, locationId);
-    const rows = await tx.goodsReceipt.findMany({ where: { locationId }, orderBy: { createdAt: 'desc' }, take: 50, include: { lines: { orderBy: { position: 'asc' } } } });
-    const items = await this.ledger.items(tx, rows.flatMap((r) => r.lines.map((l) => l.itemId)));
-    const users = await this.userNames(tx, rows.map((r) => r.createdBy));
+    const rows = await tx.goodsReceipt.findMany({
+      where: { locationId },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+      include: { lines: { orderBy: { position: 'asc' } } },
+    });
+    const items = await this.ledger.items(
+      tx,
+      rows.flatMap((r) => r.lines.map((l) => l.itemId)),
+    );
+    const users = await this.userNames(
+      tx,
+      rows.map((r) => r.createdBy),
+    );
     return rows.map((r) => ({
       id: r.id,
       kind: r.kind,
@@ -445,69 +733,183 @@ export class InventoryService {
       total: Number(r.total),
       createdAt: r.createdAt,
       createdBy: users.get(r.createdBy) ?? null,
-      lines: r.lines.map((l) => ({ item: items.get(l.itemId)?.name ?? '—', unit: items.get(l.itemId)?.baseUnit ?? '', unitName: l.unitName, unitQty: num(l.unitQty), qty: num(l.qty), unitCost: num(l.unitCost), value: Number(l.value), batchCode: l.batchCode, expiresOn: l.expiresOn ? ymd(l.expiresOn) : null })),
+      lines: r.lines.map((l) => ({
+        item: items.get(l.itemId)?.name ?? '—',
+        unit: items.get(l.itemId)?.baseUnit ?? '',
+        unitName: l.unitName,
+        unitQty: num(l.unitQty),
+        qty: num(l.qty),
+        unitCost: num(l.unitCost),
+        value: Number(l.value),
+        batchCode: l.batchCode,
+        expiresOn: l.expiresOn ? ymd(l.expiresOn) : null,
+      })),
     }));
   }
 
   // ================================================================ waste and corrections
 
   async waste(tx: Tx, auth: TenantAuth, body: WasteInput, ip?: string) {
-    if (await tx.wasteRecord.findFirst({ where: { clientRef: body.clientRef }, select: { id: true } })) return { replayed: true };
+    if (await tx.wasteRecord.findFirst({ where: { clientRef: body.clientRef }, select: { id: true } }))
+      return { replayed: true };
     await this.location(tx, auth, body.locationId);
-    const items = await this.loadItems(tx, body.lines.map((l) => l.itemId));
+    const items = await this.loadItems(
+      tx,
+      body.lines.map((l) => l.itemId),
+    );
     let total = 0;
     const lines = body.lines.map((l, i) => {
       const it = items.get(l.itemId)!;
       const q = enteredToMilli(l.qty, l.unit, it.baseUnit, it.units);
-      if (q === null || q <= 0) throw badRequest('UNKNOWN_UNIT', `${it.name}: satuan "${l.unit}" tidak dikenal`, { lineIndex: i });
+      if (q === null || q <= 0)
+        throw badRequest('UNKNOWN_UNIT', `${it.name}: satuan "${l.unit}" tidak dikenal`, { lineIndex: i });
       return { l, it, q };
     });
     for (const x of lines.sort(byItem)) {
       const rec = await tx.wasteRecord.create({
-        data: { tenantId: auth.tenant.id, locationId: body.locationId, itemId: x.it.id, qty: dec3(x.q), value: 0n, reason: x.l.reason, note: x.l.note ?? null, sourceType: 'manual', clientRef: body.clientRef, createdBy: auth.user.id },
+        data: {
+          tenantId: auth.tenant.id,
+          locationId: body.locationId,
+          itemId: x.it.id,
+          qty: dec3(x.q),
+          value: 0n,
+          reason: x.l.reason,
+          note: x.l.note ?? null,
+          sourceType: 'manual',
+          clientRef: body.clientRef,
+          createdBy: auth.user.id,
+        },
       });
-      const mv = await this.ledger.move(tx, { tenantId: auth.tenant.id, locationId: body.locationId, item: x.it, kind: 'waste', qtyMilli: -x.q, source: { type: 'waste', id: rec.id }, batchId: x.l.batchId ?? null, note: x.l.note ?? null, createdBy: auth.user.id });
+      const mv = await this.ledger.move(tx, {
+        tenantId: auth.tenant.id,
+        locationId: body.locationId,
+        item: x.it,
+        kind: 'waste',
+        qtyMilli: -x.q,
+        source: { type: 'waste', id: rec.id },
+        batchId: x.l.batchId ?? null,
+        note: x.l.note ?? null,
+        createdBy: auth.user.id,
+      });
       await tx.wasteRecord.update({ where: { id: rec.id }, data: { value: BigInt(-mv.value) } });
       total += -mv.value;
     }
-    await this.audit.log(tx, { tenantId: auth.tenant.id, actorUserId: auth.user.id, action: 'inventory.waste', entityType: 'stock_location', entityId: body.locationId, data: { lines: lines.length, value: total }, ip });
-    await tx.outboxEvent.create({ data: { tenantId: auth.tenant.id, type: 'stock.wasted', aggregateId: body.locationId, payload: { value: total, clientRef: body.clientRef } } });
+    await this.audit.log(tx, {
+      tenantId: auth.tenant.id,
+      actorUserId: auth.user.id,
+      action: 'inventory.waste',
+      entityType: 'stock_location',
+      entityId: body.locationId,
+      data: { lines: lines.length, value: total },
+      ip,
+    });
+    await tx.outboxEvent.create({
+      data: {
+        tenantId: auth.tenant.id,
+        type: 'stock.wasted',
+        aggregateId: body.locationId,
+        payload: { value: total, clientRef: body.clientRef },
+      },
+    });
     return { value: total };
   }
 
-  async adjust(tx: Tx, auth: TenantAuth, body: { clientRef: string; locationId: string; itemId: string; delta: number; note: string }, ip?: string) {
-    const prior = await tx.stockMovement.findFirst({ where: { sourceType: 'adjustment', sourceId: body.clientRef } });
+  async adjust(
+    tx: Tx,
+    auth: TenantAuth,
+    body: { clientRef: string; locationId: string; itemId: string; delta: number; note: string },
+    ip?: string,
+  ) {
+    const prior = await tx.stockMovement.findFirst({
+      where: { sourceType: 'adjustment', sourceId: body.clientRef },
+    });
     if (prior) return { replayed: true, qtyAfter: num(prior.qtyAfter) };
     await this.location(tx, auth, body.locationId);
     const it = (await this.loadItems(tx, [body.itemId])).get(body.itemId)!;
-    const mv = await this.ledger.move(tx, { tenantId: auth.tenant.id, locationId: body.locationId, item: it, kind: 'adjustment', qtyMilli: Math.round(body.delta * 1000), source: { type: 'adjustment', id: body.clientRef }, note: body.note, createdBy: auth.user.id });
-    await this.audit.log(tx, { tenantId: auth.tenant.id, actorUserId: auth.user.id, action: 'inventory.adjusted', entityType: 'inventory_item', entityId: body.itemId, data: { locationId: body.locationId, delta: body.delta, value: mv.value, note: body.note }, ip });
-    await tx.outboxEvent.create({ data: { tenantId: auth.tenant.id, type: 'stock.adjusted', aggregateId: body.itemId, payload: { locationId: body.locationId, value: mv.value } } });
+    const mv = await this.ledger.move(tx, {
+      tenantId: auth.tenant.id,
+      locationId: body.locationId,
+      item: it,
+      kind: 'adjustment',
+      qtyMilli: Math.round(body.delta * 1000),
+      source: { type: 'adjustment', id: body.clientRef },
+      note: body.note,
+      createdBy: auth.user.id,
+    });
+    await this.audit.log(tx, {
+      tenantId: auth.tenant.id,
+      actorUserId: auth.user.id,
+      action: 'inventory.adjusted',
+      entityType: 'inventory_item',
+      entityId: body.itemId,
+      data: { locationId: body.locationId, delta: body.delta, value: mv.value, note: body.note },
+      ip,
+    });
+    await tx.outboxEvent.create({
+      data: {
+        tenantId: auth.tenant.id,
+        type: 'stock.adjusted',
+        aggregateId: body.itemId,
+        payload: { locationId: body.locationId, value: mv.value },
+      },
+    });
     return { qtyAfter: mv.qtyAfterMilli / 1000, value: mv.value };
   }
 
   async wasteList(tx: Tx, auth: TenantAuth, f: { locationId: string; from?: string; to?: string }) {
     await this.location(tx, auth, f.locationId);
-    const where: Prisma.WasteRecordWhereInput = { locationId: f.locationId, ...(f.from || f.to ? { createdAt: { ...(f.from ? { gte: new Date(f.from) } : {}), ...(f.to ? { lt: new Date(f.to) } : {}) } } : {}) };
+    const where: Prisma.WasteRecordWhereInput = {
+      locationId: f.locationId,
+      ...(f.from || f.to
+        ? {
+            createdAt: {
+              ...(f.from ? { gte: new Date(f.from) } : {}),
+              ...(f.to ? { lt: new Date(f.to) } : {}),
+            },
+          }
+        : {}),
+    };
     const rows = await tx.wasteRecord.findMany({ where, orderBy: { createdAt: 'desc' }, take: 200 });
-    const items = await this.ledger.items(tx, rows.map((r) => r.itemId));
-    const users = await this.userNames(tx, rows.map((r) => r.createdBy).filter((x): x is string => !!x));
-    const orders = await tx.order.findMany({ where: { id: { in: rows.filter((r) => r.sourceType === 'order' && r.sourceId).map((r) => r.sourceId!) } }, select: { id: true, number: true } });
+    const items = await this.ledger.items(
+      tx,
+      rows.map((r) => r.itemId),
+    );
+    const users = await this.userNames(
+      tx,
+      rows.map((r) => r.createdBy).filter((x): x is string => !!x),
+    );
+    const orders = await tx.order.findMany({
+      where: {
+        id: { in: rows.filter((r) => r.sourceType === 'order' && r.sourceId).map((r) => r.sourceId!) },
+      },
+      select: { id: true, number: true },
+    });
     const byReason = new Map<string, number>();
     for (const r of rows) byReason.set(r.reason, (byReason.get(r.reason) ?? 0) + Number(r.value));
     return {
       total: rows.reduce((a, r) => a + Number(r.value), 0),
-      byReason: [...byReason.entries()].map(([reason, value]) => ({ reason, label: WASTE_LABEL[reason] ?? reason, value })).sort((a, b) => b.value - a.value),
+      byReason: [...byReason.entries()]
+        .map(([reason, value]) => ({ reason, label: WASTE_LABEL[reason] ?? reason, value }))
+        .sort((a, b) => b.value - a.value),
       items: rows.map((r) => ({
         id: r.id,
         createdAt: r.createdAt,
-        item: { id: r.itemId, name: items.get(r.itemId)?.name ?? '—', unit: items.get(r.itemId)?.baseUnit ?? '' },
+        item: {
+          id: r.itemId,
+          name: items.get(r.itemId)?.name ?? '—',
+          unit: items.get(r.itemId)?.baseUnit ?? '',
+        },
         qty: num(r.qty),
         value: Number(r.value),
         reason: r.reason,
         reasonLabel: WASTE_LABEL[r.reason] ?? r.reason,
         note: r.note,
-        source: r.sourceType === 'order' ? `Pesanan #${String(orders.find((o) => o.id === r.sourceId)?.number ?? 0).padStart(4, '0')}` : r.sourceType === 'transfer' ? 'Transfer' : null,
+        source:
+          r.sourceType === 'order'
+            ? `Pesanan #${String(orders.find((o) => o.id === r.sourceId)?.number ?? 0).padStart(4, '0')}`
+            : r.sourceType === 'transfer'
+              ? 'Transfer'
+              : null,
         createdBy: r.createdBy ? (users.get(r.createdBy) ?? null) : null,
       })),
     };
@@ -515,9 +917,23 @@ export class InventoryService {
 
   /** Items with their units, refusing archived or unknown ones. */
   async loadItems(tx: Tx, ids: string[]) {
-    const rows = await tx.inventoryItem.findMany({ where: { id: { in: [...new Set(ids)] } }, include: { units: true } });
-    const out = new Map<string, ItemInfo & { name: string; baseUnit: BaseUnit; units: { name: string; factor: number }[] }>();
-    for (const r of rows) out.set(r.id, { id: r.id, name: r.name, baseUnit: r.baseUnit as BaseUnit, standardCost: num(r.standardCost), trackBatches: r.trackBatches, units: r.units.map((u) => ({ name: u.name, factor: num(u.factor) })) });
+    const rows = await tx.inventoryItem.findMany({
+      where: { id: { in: [...new Set(ids)] } },
+      include: { units: true },
+    });
+    const out = new Map<
+      string,
+      ItemInfo & { name: string; baseUnit: BaseUnit; units: { name: string; factor: number }[] }
+    >();
+    for (const r of rows)
+      out.set(r.id, {
+        id: r.id,
+        name: r.name,
+        baseUnit: r.baseUnit as BaseUnit,
+        standardCost: num(r.standardCost),
+        trackBatches: r.trackBatches,
+        units: r.units.map((u) => ({ name: u.name, factor: num(u.factor) })),
+      });
     for (const id of ids) {
       const r = rows.find((x) => x.id === id);
       if (!r) throw badRequest('UNKNOWN_ITEM', 'Bahan tidak ditemukan');
@@ -538,4 +954,5 @@ export const WASTE_LABEL: Record<string, string> = {
   other: 'Lainnya',
 };
 
-const byItem = <T extends { it: { id: string } }>(a: T, b: T) => (a.it.id < b.it.id ? -1 : a.it.id > b.it.id ? 1 : 0);
+const byItem = <T extends { it: { id: string } }>(a: T, b: T) =>
+  a.it.id < b.it.id ? -1 : a.it.id > b.it.id ? 1 : 0;

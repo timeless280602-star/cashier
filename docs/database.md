@@ -58,6 +58,28 @@ New columns: `orders.customer_phone`, `orders.track_token` (unique, 32 chars, th
 
 Guests have no session: public endpoints resolve the point token with the system role, then read and write only inside that tenant's RLS context. An expired order is cancelled by the sweeper (one API instance at a time via a Redis lock) with reason `Kedaluwarsa: tidak dibayar di kasir` and audit action `order.expired`.
 
+## Entities (Phase 4, stock and recipes)
+
+Quantities are `numeric(18,3)` in the item's base unit (`g`, `ml`, `pcs`); in code they are integer milli-units (`packages/domain/src/stock.ts`), so 1 mg / 1 ml / 0.001 pcs is exact. Cost per base unit is `numeric(18,4)` (a gram of coffee can cost Rp0,26); stock values are `BIGINT` rupiah.
+
+| Table | Purpose |
+| --- | --- |
+| `stock_locations` | where stock is kept: one per outlet (created by trigger `outlets_stock_location` with the outlet, name and status follow the outlet) and any number of warehouses |
+| `inventory_items`, `inventory_item_units` | ingredients and packaging for the whole business: SKU (unique per tenant), base unit (immutable), standard cost, `track_batches`; extra units for entry (`pak` = 1000 g) |
+| `stock_movements` | **the ledger**, append-only (UPDATE/DELETE revoked from `tos_app`). Kinds `opening, receipt, sale, waste, transfer_out, transfer_in, count, adjustment, purchase_return`; signed qty, unit cost, value, qty after, `negative` flag, the lots it touched, and its source (`order`/`receipt`/`waste`/`transfer`/`count`/`adjustment`). Unique per (source, item, location, kind) so a retried request cannot post twice |
+| `stock_balances` | cache of the ledger per (location, item): qty and moving-average cost. Updated in the same transaction as each movement by an `INSERT … ON CONFLICT DO UPDATE` whose row lock serialises concurrent sales; items are always locked in id order so two orders cannot deadlock |
+| `stock_batches` | lots with code, expiry, qty received/remaining, unit cost; consumption takes the earliest expiry first (FEFO) |
+| `goods_receipts`, `goods_receipt_lines` | deliveries without a PO (and opening balances): supplier, reference, price per entered unit; lines append-only; idempotent by `client_ref` |
+| `waste_records` | what was thrown away and why (`expired, damaged, spilled, prep_error, other`, plus system reasons `returned, voided, transfer_loss`), with its value at cost |
+| `stock_transfers`, `stock_transfer_lines` | requested → approved → sent → received (or cancelled); stock leaves the source at send and arrives at receive with the source's cost; a short receipt records `transfer_loss` waste at the destination |
+| `stock_counts`, `stock_count_lines` | stock takes: one open per location (partial unique index); each line keeps the system qty at the moment it was counted, so sales during the count do not create false variances; posting writes `count` movements |
+| `reorder_rules` | per (location, item): reorder point and par level; the stock view suggests par − on hand |
+| `recipe_versions`, `recipe_lines` | versioned recipes of a product or of a modifier option (an extra shot adds coffee to any drink). Versions are never edited (append-only lines); `effective_from` may be in the future to schedule a change. Lines may apply only when an option is or is not chosen, or only for some order types |
+
+New columns: `order_items.recipe` (snapshot of what one unit takes out of stock, resolved when the order is taken), `recipe_version_id`, `cost_estimate` (at the average cost of that moment), `cost` (actual, when consumed), `consumed_at`; `outlet_sales_settings.stock_trigger` (`on_paid` default, or `on_prepare` for outlets with a KDS). A void after the kitchen started records the made items as waste (`voided`); a refund records a proportional `returned` waste. Cost of goods is returned by `GET /orders/:id` only to signed-in members with `inventory.read`, never to POS devices.
+
+Every table with `tenant_id` has RLS **forced**; a test (`tenant-isolation.test.ts`) fails if a new table forgets it (only `sessions`, which is looked up before the tenant is known, is exempt).
+
 Money columns are `BIGINT` rupiah. CHECK constraints enforce non-negative amounts, `paid_total ≤ total` style invariants and `refunded_total ≤ paid_total`. Totals are computed only by `packages/domain` (`priceOrder`), used by both the POS and the API, and the API rejects an order whose POS total differs (`TOTAL_MISMATCH`).
 
 ## Migrations
@@ -72,6 +94,10 @@ packages/db/prisma/migrations/
   20261209000300_brand_default/    default tenant brand colour #943F2D
   20261209010000_operations/       stations, floor, table sessions, reservations, item kitchen state; btree_gist exclusion, partial unique indexes, RLS, grants
   20261209010100_operations_permissions/  floor.manage, reservations.manage, payments.settings added to existing system roles
+  20261209020000_self_order/       self-order points, guest order columns, expiry, queue index, RLS, grants
+  20261210000000_stock/            Phase 4 stock and recipes: 16 tables, order item recipe/cost columns, stock trigger setting,
+                                   outlet → stock location trigger and backfill, partial unique indexes, CHECKs, append-only
+                                   grants, RLS, eight inventory/recipe permissions added to existing system roles
 ```
 
 Apply with `pnpm db:migrate` (`prisma migrate deploy`, uses `DATABASE_OWNER_URL`).

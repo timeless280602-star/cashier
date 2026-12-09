@@ -78,3 +78,35 @@ Laporan lengkap: `docs/phase-3b-report.md`.
 - Bila nanti ingin OTP/notifikasi WhatsApp: butuh penyedia (mis. WhatsApp Business API) dan kuncinya.
 - Pastikan reverse proxy VPS mengisi `X-Forwarded-For` (rate limit per IP) dan isi `PUBLIC_URL` sebelum mencetak QR.
 - Uji dengan HP sungguhan (scan QR meja), pemindai barcode USB, dan kamera tablet di kasir.
+
+## Phase 4 — Stok, resep & HPP
+Laporan lengkap: `docs/phase-4-report.md`.
+
+### Improvisasi
+- Jumlah stok dalam milli-satuan (bilangan bulat) di kode dan `numeric(18,3)` di database; HPP per satuan dasar `numeric(18,4)`
+  karena harga per gram sering pecahan rupiah. Nilai tetap rupiah bulat.
+- Saldo per (lokasi, bahan) diperbarui dengan `INSERT … ON CONFLICT DO UPDATE` di transaksi yang sama dengan pergerakan;
+  bahan selalu dikunci berurutan id agar dua pesanan tidak saling menunggu (deadlock). `maxWait` transaksi Prisma dinaikkan ke 10 detik
+  supaya lonjakan penjualan antre, bukan gagal.
+- Resep disalin ke baris pesanan saat dipesan (versi yang berlaku saat itu); resep pilihan tambahan bersifat aditif; baris resep
+  bersyarat (pilihan dipilih/tidak, jenis pesanan); jadwal berlaku ke depan; tidak bisa berlaku mundur.
+- Stok "dipesan" (resep pesanan yang belum keluar, 2 hari terakhir) dan "cukup ±n hari" dari pemakaian 14 hari.
+- Opname: stok sistem dicatat per baris saat dihitung; hitung buta di layar; satu opname terbuka per lokasi.
+- Batal setelah dibuat → waste `voided`; refund → waste `returned` sebanding nominal; kurang terima transfer → waste `transfer_loss`.
+- HPP/margin pesanan hanya untuk anggota dengan izin lihat stok di back-office, tidak pernah ke perangkat kasir.
+- Tes invariant: setiap tabel ber-`tenant_id` wajib RLS FORCE (kecuali `sessions`); buku besar, baris penerimaan, versi resep append-only.
+- Lokasi stok outlet dibuat oleh trigger database saat outlet dibuat (dan backfill), jadi tidak ada outlet tanpa lokasi.
+- UI: navigasi samping dikelompokkan dan bisa digulir; panel rincian otomatis di-scroll ke layar di bawah 1280 px; gudang menyembunyikan
+  bahan kosong secara default.
+
+### Bug ditemukan & diperbaiki
+- HPP tidak tersedia di detail pesanan → bagian `cogs` khusus back-office.
+- Tes append-only: transaksi gagal setelah pernyataan pertama yang ditolak → tiap tabel diuji di transaksi sendiri.
+- Cek visual: lokasi default gudang, label "Gudang · Gudang…", angka terbungkus dua baris, kolom food cost terpotong, editor resep sempit,
+  biaya editor resep pilihan beda dengan daftar, tombol toolbar turun baris, aksi lokasi tidak sejajar, bilah posting opname tembus,
+  margin tanpa peringatan item tanpa resep. Semua diperbaiki dan difoto ulang.
+
+### Butuh bara / client nanti
+- Batas food cost hijau/kuning (35% / 45%) masih umum; perlu diputuskan apakah bisa diatur per bisnis.
+- Uji dengan data bahan dan resep asli pilot (takaran per menu, harga beli, satuan pemasok).
+- Putuskan siapa yang boleh posting opname di pilot (saat ini izin "setujui": owner dan manajer outlet).

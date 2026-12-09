@@ -15,6 +15,7 @@ export interface MenuProduct {
 }
 export interface OutletSettings extends PricingSettings {
   kitchenTrigger: 'on_paid' | 'on_create';
+  stockTrigger: 'on_paid' | 'on_prepare';
   receiptHeader: string | null;
   receiptFooter: string | null;
   selfOrderEnabled: boolean;
@@ -106,6 +107,8 @@ export interface OrderDetail {
   items: OrderItemRow[];
   payments: PaymentRow[];
   refunds: { id: string; amount: number; method: string; reason: string; createdAt: string }[];
+  /** back office only (people who can read stock): cost of goods from the recipes in force when ordered */
+  cogs?: { estimate: number; actual: number | null; lines: { id: string; costEstimate: number | null; cost: number | null; consumedAt: string | null }[] };
 }
 export interface OrderListItem {
   id: string;

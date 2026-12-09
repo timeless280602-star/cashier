@@ -23,8 +23,16 @@ export class CountsService {
   async list(tx: Tx, auth: TenantAuth, locationId?: string) {
     const locs = await this.inv.locations(tx, auth, { includeArchived: true });
     const ids = locationId ? locs.filter((l) => l.id === locationId).map((l) => l.id) : locs.map((l) => l.id);
-    const rows = await tx.stockCount.findMany({ where: { locationId: { in: ids } }, orderBy: { createdAt: 'desc' }, take: 50, include: { lines: { select: { countedQty: true } } } });
-    const users = await this.inv.userNames(tx, rows.flatMap((r) => [r.createdBy, r.postedBy].filter((x): x is string => !!x)));
+    const rows = await tx.stockCount.findMany({
+      where: { locationId: { in: ids } },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+      include: { lines: { select: { countedQty: true } } },
+    });
+    const users = await this.inv.userNames(
+      tx,
+      rows.flatMap((r) => [r.createdBy, r.postedBy].filter((x): x is string => !!x)),
+    );
     return rows.map((c) => ({
       id: c.id,
       number: c.number,
@@ -47,15 +55,29 @@ export class CountsService {
     const locs = await this.inv.locations(tx, auth, { includeArchived: true });
     const loc = locs.find((l) => l.id === c.locationId);
     if (!loc) throw notFound('Opname');
-    const items = await tx.inventoryItem.findMany({ where: { id: { in: c.lines.map((l) => l.itemId) } }, include: { units: true } });
-    const bal = await tx.stockBalance.findMany({ where: { locationId: c.locationId, itemId: { in: c.lines.map((l) => l.itemId) } } });
-    const users = await this.inv.userNames(tx, [c.createdBy, c.postedBy, ...c.lines.map((l) => l.countedBy)].filter((x): x is string => !!x));
+    const items = await tx.inventoryItem.findMany({
+      where: { id: { in: c.lines.map((l) => l.itemId) } },
+      include: { units: true },
+    });
+    const bal = await tx.stockBalance.findMany({
+      where: { locationId: c.locationId, itemId: { in: c.lines.map((l) => l.itemId) } },
+    });
+    const users = await this.inv.userNames(
+      tx,
+      [c.createdBy, c.postedBy, ...c.lines.map((l) => l.countedBy)].filter((x): x is string => !!x),
+    );
     const lines = c.lines
       .map((l) => {
         const it = items.find((i) => i.id === l.itemId)!;
         const b = bal.find((x) => x.itemId === l.itemId);
-        const cost = l.unitCost !== null ? num(l.unitCost) : num(b?.avgCost) > 0 ? num(b?.avgCost) : num(it.standardCost);
-        const variance = l.countedQty !== null && l.expectedQty !== null ? milli(l.countedQty) - milli(l.expectedQty) : null;
+        const cost =
+          l.unitCost !== null
+            ? num(l.unitCost)
+            : num(b?.avgCost) > 0
+              ? num(b?.avgCost)
+              : num(it.standardCost);
+        const variance =
+          l.countedQty !== null && l.expectedQty !== null ? milli(l.countedQty) - milli(l.expectedQty) : null;
         return {
           itemId: l.itemId,
           name: it.name,
@@ -84,27 +106,55 @@ export class CountsService {
       createdAt: c.createdAt,
       postedBy: c.postedBy ? (users.get(c.postedBy) ?? null) : null,
       postedAt: c.postedAt,
-      varianceValue: c.varianceValue === null ? lines.reduce((a, l) => a + (l.varianceValue ?? 0), 0) : Number(c.varianceValue),
+      varianceValue:
+        c.varianceValue === null
+          ? lines.reduce((a, l) => a + (l.varianceValue ?? 0), 0)
+          : Number(c.varianceValue),
       lines,
     };
   }
 
-  async create(tx: Tx, auth: TenantAuth, body: { locationId: string; note?: string | null; itemIds?: string[] }, ip?: string) {
+  async create(
+    tx: Tx,
+    auth: TenantAuth,
+    body: { locationId: string; note?: string | null; itemIds?: string[] },
+    ip?: string,
+  ) {
     await this.inv.location(tx, auth, body.locationId);
     const items = body.itemIds
       ? await this.inv.loadItems(tx, body.itemIds).then((m) => [...m.keys()])
-      : (await tx.inventoryItem.findMany({ where: { status: 'active' }, select: { id: true } })).map((i) => i.id);
+      : (await tx.inventoryItem.findMany({ where: { status: 'active' }, select: { id: true } })).map(
+          (i) => i.id,
+        );
     if (!items.length) throw badRequest('NO_ITEMS', 'Belum ada bahan untuk dihitung');
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'count-no:' + auth.tenant.id}))`;
-    const [{ next }] = await tx.$queryRaw<{ next: number }[]>`SELECT COALESCE(MAX(number), 0)::int + 1 AS next FROM stock_counts`;
+    const [{ next }] = await tx.$queryRaw<
+      { next: number }[]
+    >`SELECT COALESCE(MAX(number), 0)::int + 1 AS next FROM stock_counts`;
     try {
       const c = await tx.stockCount.create({
-        data: { tenantId: auth.tenant.id, number: next!, locationId: body.locationId, note: body.note ?? null, createdBy: auth.user.id, lines: { create: items.map((itemId) => ({ itemId })) } },
+        data: {
+          tenantId: auth.tenant.id,
+          number: next!,
+          locationId: body.locationId,
+          note: body.note ?? null,
+          createdBy: auth.user.id,
+          lines: { create: items.map((itemId) => ({ itemId })) },
+        },
       });
-      await this.audit.log(tx, { tenantId: auth.tenant.id, actorUserId: auth.user.id, action: 'inventory.count_started', entityType: 'stock_count', entityId: c.id, data: { number: c.number, locationId: body.locationId, items: items.length }, ip });
+      await this.audit.log(tx, {
+        tenantId: auth.tenant.id,
+        actorUserId: auth.user.id,
+        action: 'inventory.count_started',
+        entityType: 'stock_count',
+        entityId: c.id,
+        data: { number: c.number, locationId: body.locationId, items: items.length },
+        ip,
+      });
       return this.get(tx, auth, c.id);
     } catch (e) {
-      if (isUniqueViolation(e)) throw conflict('COUNT_OPEN', 'Masih ada opname yang belum selesai di lokasi ini');
+      if (isUniqueViolation(e))
+        throw conflict('COUNT_OPEN', 'Masih ada opname yang belum selesai di lokasi ini');
       throw e;
     }
   }
@@ -121,7 +171,9 @@ export class CountsService {
   async enter(tx: Tx, auth: TenantAuth, id: string, lines: { itemId: string; countedQty: number | null }[]) {
     const c = await this.lockOpen(tx, auth, id);
     if (c.status !== 'open') throw conflict('COUNT_CLOSED', 'Opname ini sudah ditutup');
-    const bal = await tx.stockBalance.findMany({ where: { locationId: c.locationId, itemId: { in: lines.map((l) => l.itemId) } } });
+    const bal = await tx.stockBalance.findMany({
+      where: { locationId: c.locationId, itemId: { in: lines.map((l) => l.itemId) } },
+    });
     const now = new Date();
     for (const l of lines) {
       const line = c.lines.find((x) => x.itemId === l.itemId);
@@ -131,7 +183,12 @@ export class CountsService {
         data:
           l.countedQty === null
             ? { countedQty: null, expectedQty: null, countedBy: null, countedAt: null }
-            : { countedQty: dec3(Math.round(l.countedQty * 1000)), expectedQty: dec3(milli(bal.find((b) => b.itemId === l.itemId)?.qty)), countedBy: auth.user.id, countedAt: now },
+            : {
+                countedQty: dec3(Math.round(l.countedQty * 1000)),
+                expectedQty: dec3(milli(bal.find((b) => b.itemId === l.itemId)?.qty)),
+                countedBy: auth.user.id,
+                countedAt: now,
+              },
       });
     }
     return this.get(tx, auth, id);
@@ -143,32 +200,75 @@ export class CountsService {
     if (c.status !== 'open') throw conflict('COUNT_CLOSED', 'Opname ini sudah dibatalkan');
     const counted = c.lines.filter((l) => l.countedQty !== null && l.expectedQty !== null);
     if (!counted.length) throw badRequest('NOTHING_COUNTED', 'Isi minimal satu hasil hitung');
-    const items = await this.ledger.items(tx, counted.map((l) => l.itemId));
+    const items = await this.ledger.items(
+      tx,
+      counted.map((l) => l.itemId),
+    );
     let total = 0;
     for (const l of [...counted].sort((a, b) => (a.itemId < b.itemId ? -1 : 1))) {
       const variance = milli(l.countedQty) - milli(l.expectedQty);
       const it = items.get(l.itemId)!;
       if (variance === 0) {
-        const b = await tx.stockBalance.findUnique({ where: { locationId_itemId: { locationId: c.locationId, itemId: l.itemId } } });
-        await tx.stockCountLine.update({ where: { id: l.id }, data: { unitCost: dec4(num(b?.avgCost) > 0 ? num(b?.avgCost) : it.standardCost) } });
+        const b = await tx.stockBalance.findUnique({
+          where: { locationId_itemId: { locationId: c.locationId, itemId: l.itemId } },
+        });
+        await tx.stockCountLine.update({
+          where: { id: l.id },
+          data: { unitCost: dec4(num(b?.avgCost) > 0 ? num(b?.avgCost) : it.standardCost) },
+        });
         continue;
       }
-      const mv = await this.ledger.move(tx, { tenantId: auth.tenant.id, locationId: c.locationId, item: it, kind: 'count', qtyMilli: variance, source: { type: 'count', id: c.id }, note: `Opname #${c.number}`, createdBy: auth.user.id });
+      const mv = await this.ledger.move(tx, {
+        tenantId: auth.tenant.id,
+        locationId: c.locationId,
+        item: it,
+        kind: 'count',
+        qtyMilli: variance,
+        source: { type: 'count', id: c.id },
+        note: `Opname #${c.number}`,
+        createdBy: auth.user.id,
+      });
       await tx.stockCountLine.update({ where: { id: l.id }, data: { unitCost: dec4(mv.unitCost) } });
       total += mv.value;
     }
-    await tx.stockCount.update({ where: { id }, data: { status: 'posted', postedBy: auth.user.id, postedAt: new Date(), varianceValue: BigInt(total) } });
-    await this.audit.log(tx, { tenantId: auth.tenant.id, actorUserId: auth.user.id, action: 'inventory.count_posted', entityType: 'stock_count', entityId: id, data: { number: c.number, lines: counted.length, varianceValue: total }, ip });
-    await tx.outboxEvent.create({ data: { tenantId: auth.tenant.id, type: 'stock.counted', aggregateId: id, payload: { locationId: c.locationId, varianceValue: total } } });
+    await tx.stockCount.update({
+      where: { id },
+      data: { status: 'posted', postedBy: auth.user.id, postedAt: new Date(), varianceValue: BigInt(total) },
+    });
+    await this.audit.log(tx, {
+      tenantId: auth.tenant.id,
+      actorUserId: auth.user.id,
+      action: 'inventory.count_posted',
+      entityType: 'stock_count',
+      entityId: id,
+      data: { number: c.number, lines: counted.length, varianceValue: total },
+      ip,
+    });
+    await tx.outboxEvent.create({
+      data: {
+        tenantId: auth.tenant.id,
+        type: 'stock.counted',
+        aggregateId: id,
+        payload: { locationId: c.locationId, varianceValue: total },
+      },
+    });
     return this.get(tx, auth, id);
   }
 
   async cancel(tx: Tx, auth: TenantAuth, id: string, ip?: string) {
     const c = await this.lockOpen(tx, auth, id);
     if (c.status === 'cancelled') return this.get(tx, auth, id);
-    if (c.status !== 'open') throw conflict('COUNT_CLOSED', 'Opname yang sudah diposting tidak bisa dibatalkan');
+    if (c.status !== 'open')
+      throw conflict('COUNT_CLOSED', 'Opname yang sudah diposting tidak bisa dibatalkan');
     await tx.stockCount.update({ where: { id }, data: { status: 'cancelled' } });
-    await this.audit.log(tx, { tenantId: auth.tenant.id, actorUserId: auth.user.id, action: 'inventory.count_cancelled', entityType: 'stock_count', entityId: id, ip });
+    await this.audit.log(tx, {
+      tenantId: auth.tenant.id,
+      actorUserId: auth.user.id,
+      action: 'inventory.count_cancelled',
+      entityType: 'stock_count',
+      entityId: id,
+      ip,
+    });
     return this.get(tx, auth, id);
   }
 }

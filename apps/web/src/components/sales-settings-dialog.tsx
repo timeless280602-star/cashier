@@ -15,7 +15,7 @@ import { TableSkeleton } from '@/components/ui/misc';
 type Form = {
   taxEnabled: boolean; taxName: string; taxRate: string; taxIncludesService: boolean;
   serviceEnabled: boolean; serviceRate: string; serviceOrderTypes: OrderType[];
-  kitchenTrigger: 'on_paid' | 'on_create'; receiptHeader: string; receiptFooter: string;
+  kitchenTrigger: 'on_paid' | 'on_create'; stockTrigger: 'on_paid' | 'on_prepare'; receiptHeader: string; receiptFooter: string;
   selfOrderEnabled: boolean; selfOrderExpiryMin: string; selfOrderTakeaway: boolean;
 };
 const toBp = (s: string) => Math.round(parseFloat(s.replace(',', '.') || '0') * 100);
@@ -30,7 +30,7 @@ function Check({ checked, onChange, children }: { checked: boolean; onChange: (v
   );
 }
 
-/** Per-outlet tax, service charge, kitchen trigger and receipt text. */
+/** Per-outlet tax, service charge, kitchen and stock triggers, and receipt text. */
 export function SalesSettingsDialog({ outlet, onClose }: { outlet: { id: string; name: string }; onClose: () => void }) {
   const qc = useQueryClient();
   const errs = useFormErrors();
@@ -42,7 +42,7 @@ export function SalesSettingsDialog({ outlet, onClose }: { outlet: { id: string;
       setF({
         taxEnabled: s.taxEnabled, taxName: s.taxName, taxRate: fromBp(s.taxRateBp), taxIncludesService: s.taxIncludesService,
         serviceEnabled: s.serviceEnabled, serviceRate: fromBp(s.serviceRateBp), serviceOrderTypes: s.serviceOrderTypes,
-        kitchenTrigger: s.kitchenTrigger, receiptHeader: s.receiptHeader ?? '', receiptFooter: s.receiptFooter ?? '',
+        kitchenTrigger: s.kitchenTrigger, stockTrigger: s.stockTrigger ?? 'on_paid', receiptHeader: s.receiptHeader ?? '', receiptFooter: s.receiptFooter ?? '',
         selfOrderEnabled: s.selfOrderEnabled, selfOrderExpiryMin: String(s.selfOrderExpiryMin), selfOrderTakeaway: s.selfOrderTakeaway,
       });
   }, [q.data, f]);
@@ -50,7 +50,7 @@ export function SalesSettingsDialog({ outlet, onClose }: { outlet: { id: string;
   const body = f && {
     taxEnabled: f.taxEnabled, taxName: f.taxName.trim(), taxRateBp: toBp(f.taxRate), taxIncludesService: f.taxIncludesService,
     serviceEnabled: f.serviceEnabled, serviceRateBp: toBp(f.serviceRate), serviceOrderTypes: f.serviceOrderTypes,
-    kitchenTrigger: f.kitchenTrigger, receiptHeader: f.receiptHeader.trim() || null, receiptFooter: f.receiptFooter.trim() || null,
+    kitchenTrigger: f.kitchenTrigger, stockTrigger: f.stockTrigger, receiptHeader: f.receiptHeader.trim() || null, receiptFooter: f.receiptFooter.trim() || null,
     selfOrderEnabled: f.selfOrderEnabled, selfOrderExpiryMin: parseInt(f.selfOrderExpiryMin || '0', 10), selfOrderTakeaway: f.selfOrderTakeaway,
   };
   const save = useMutation({
@@ -124,6 +124,12 @@ export function SalesSettingsDialog({ outlet, onClose }: { outlet: { id: string;
               <Select id="ss-kt" value={f.kitchenTrigger} onChange={(e) => upd({ kitchenTrigger: e.target.value as Form['kitchenTrigger'] })}>
                 <option value="on_paid">Setelah lunas</option>
                 <option value="on_create">Saat pesanan dibuat</option>
+              </Select>
+            </Field>
+            <Field label="Stok bahan berkurang" htmlFor="ss-st" hint={f.stockTrigger === 'on_prepare' ? 'Bahan keluar saat dapur menandai item mulai dibuat atau selesai. Cocok bila outlet memakai layar dapur (KDS).' : 'Bahan keluar saat pesanan lunas. Cocok untuk outlet tanpa layar dapur.'}>
+              <Select id="ss-st" value={f.stockTrigger} onChange={(e) => upd({ stockTrigger: e.target.value as Form['stockTrigger'] })}>
+                <option value="on_paid">Saat pesanan lunas</option>
+                <option value="on_prepare">Saat mulai dibuat di dapur</option>
               </Select>
             </Field>
           </fieldset>

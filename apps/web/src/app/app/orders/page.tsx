@@ -193,6 +193,7 @@ function OrderDialog({ id, onClose }: { id: string; onClose: () => void }) {
                     {it.modifiers.length > 0 && <p className="text-xs text-muted">{it.modifiers.map((m) => m.name).join(', ')}</p>}
                     {it.note && <p className="text-xs text-muted">Catatan: {it.note}</p>}
                     {it.itemDiscount > 0 && <p className="text-xs text-muted">Diskon item −{rp(it.itemDiscount)}</p>}
+                    {d.cogs && <ItemCost line={d.cogs.lines.find((l) => l.id === it.id)} />}
                   </td>
                   <td className="py-2 text-right tabular-nums">{rp(it.gross - it.itemDiscount)}</td>
                 </tr>
@@ -210,6 +211,8 @@ function OrderDialog({ id, onClose }: { id: string; onClose: () => void }) {
             {d.refundedTotal > 0 && <Row k="Direfund" v={`−${rp(d.refundedTotal)}`} />}
             {d.due > 0 && d.fulfillmentStatus !== 'cancelled' && <Row k="Sisa tagihan" v={rp(d.due)} strong />}
           </dl>
+
+          {d.cogs && <CostSummary d={d} cogs={d.cogs} />}
 
           {(d.payments.length > 0 || d.refunds.length > 0) && (
             <div>
@@ -270,6 +273,50 @@ function Row({ k, v, strong }: { k: string; v: string; strong?: boolean }) {
     <div className={`flex justify-between gap-6 ${strong ? 'border-t border-border pt-1 font-semibold' : ''}`}>
       <dt className={strong ? '' : 'text-muted'}>{k}</dt>
       <dd>{v}</dd>
+    </div>
+  );
+}
+
+function ItemCost({ line }: { line?: { costEstimate: number | null; cost: number | null; consumedAt: string | null } }) {
+  if (!line) return null;
+  if (line.costEstimate === null && line.cost === null) return <p className="text-xs text-warning-text">Tanpa resep, stok tidak berkurang</p>;
+  return (
+    <p className="text-xs text-muted">
+      HPP {rp(line.cost ?? line.costEstimate ?? 0)}
+      {line.consumedAt ? ' · stok keluar' : ' · belum keluar stok'}
+    </p>
+  );
+}
+
+/** Gross margin of the order on net sales (after discounts, before service and tax). */
+function CostSummary({ d, cogs }: { d: OrderDetail; cogs: NonNullable<OrderDetail['cogs']> }) {
+  const cost = cogs.actual ?? cogs.estimate;
+  // a refund gives back a share of the whole bill (tax included): take the same share off net sales
+  const revenue = d.fulfillmentStatus === 'cancelled' ? 0 : d.total > 0 ? Math.round(d.net * (1 - d.refundedTotal / d.total)) : d.net;
+  const margin = revenue - cost;
+  const missing = cogs.lines.filter((l) => l.costEstimate === null && l.cost === null).length;
+  return (
+    <div className="rounded-md border border-border bg-surface-2 p-3">
+      <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">HPP & margin (hanya back office)</p>
+      <dl className="grid grid-cols-3 gap-3 tabular-nums">
+        <div>
+          <dt className="text-xs text-muted">Penjualan bersih</dt>
+          <dd className="font-semibold">{rp(revenue)}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted">{cogs.actual === null ? 'HPP perkiraan' : 'HPP aktual'}</dt>
+          <dd className="font-semibold">{rp(cost)}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted">Margin kotor</dt>
+          <dd className={margin < 0 ? 'font-semibold text-danger-text' : 'font-semibold'}>
+            {margin < 0 ? `−${rp(-margin)}` : rp(margin)}
+            {revenue > 0 && <span className="ml-1 text-xs font-normal text-muted">{Math.round((margin / revenue) * 100)}%</span>}
+          </dd>
+        </div>
+      </dl>
+      {missing > 0 && <p className="mt-2 text-xs font-semibold text-warning-text">{missing} item belum punya resep, jadi HPP belum lengkap dan margin terlihat lebih tinggi.</p>}
+      <p className="mt-2 text-xs text-muted">Perkiraan memakai resep dan HPP rata-rata saat pesanan dibuat; aktual saat stok benar-benar keluar.</p>
     </div>
   );
 }

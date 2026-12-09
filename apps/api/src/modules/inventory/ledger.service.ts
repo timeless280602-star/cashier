@@ -5,11 +5,22 @@ import { fefo, stockValue, toMilli } from '@tenant-os/domain';
 /** numeric(18,3) ⇄ integer milli-units. */
 export const dec3 = (milli: number) => new Prisma.Decimal((milli / 1000).toFixed(3));
 export const dec4 = (n: number) => new Prisma.Decimal(n.toFixed(4));
-export const milli = (d: Prisma.Decimal | string | number | null | undefined) => (d === null || d === undefined ? 0 : Math.round(Number(d.toString()) * 1000));
-export const num = (d: Prisma.Decimal | string | number | null | undefined) => (d === null || d === undefined ? 0 : Number(d.toString()));
+export const milli = (d: Prisma.Decimal | string | number | null | undefined) =>
+  d === null || d === undefined ? 0 : Math.round(Number(d.toString()) * 1000);
+export const num = (d: Prisma.Decimal | string | number | null | undefined) =>
+  d === null || d === undefined ? 0 : Number(d.toString());
 const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
 
-export type MoveKind = 'opening' | 'receipt' | 'sale' | 'waste' | 'transfer_out' | 'transfer_in' | 'count' | 'adjustment' | 'purchase_return';
+export type MoveKind =
+  | 'opening'
+  | 'receipt'
+  | 'sale'
+  | 'waste'
+  | 'transfer_out'
+  | 'transfer_in'
+  | 'count'
+  | 'adjustment'
+  | 'purchase_return';
 const INFLOW_SETS_COST: MoveKind[] = ['opening', 'receipt', 'transfer_in'];
 
 export interface ItemInfo {
@@ -56,8 +67,22 @@ export interface MoveResult {
 export class StockLedger {
   async items(tx: Tx, ids: string[]): Promise<Map<string, ItemInfo & { name: string; baseUnit: string }>> {
     if (!ids.length) return new Map();
-    const rows = await tx.inventoryItem.findMany({ where: { id: { in: [...new Set(ids)] } }, select: { id: true, name: true, baseUnit: true, standardCost: true, trackBatches: true } });
-    return new Map(rows.map((r) => [r.id, { id: r.id, name: r.name, baseUnit: r.baseUnit, standardCost: num(r.standardCost), trackBatches: r.trackBatches }]));
+    const rows = await tx.inventoryItem.findMany({
+      where: { id: { in: [...new Set(ids)] } },
+      select: { id: true, name: true, baseUnit: true, standardCost: true, trackBatches: true },
+    });
+    return new Map(
+      rows.map((r) => [
+        r.id,
+        {
+          id: r.id,
+          name: r.name,
+          baseUnit: r.baseUnit,
+          standardCost: num(r.standardCost),
+          trackBatches: r.trackBatches,
+        },
+      ]),
+    );
   }
 
   /** The stock location of an outlet (created with the outlet; recreated here if an old outlet lacks one). */
@@ -99,7 +124,10 @@ export class StockLedger {
     const unitCost = setsCost ? inCost : avg > 0 ? avg : m.item.standardCost;
     const value = stockValue(m.qtyMilli, unitCost);
 
-    const batches = m.item.trackBatches || m.batch?.code || m.batch?.expiresOn || m.batchSplit?.length ? await this.moveBatches(tx, m, unitCost) : [];
+    const batches =
+      m.item.trackBatches || m.batch?.code || m.batch?.expiresOn || m.batchSplit?.length
+        ? await this.moveBatches(tx, m, unitCost)
+        : [];
 
     await tx.stockMovement.create({
       data: {
@@ -114,7 +142,14 @@ export class StockLedger {
         sourceType: m.source.type,
         sourceId: m.source.id,
         sourceLine: m.source.line ?? 0,
-        batches: batches.length ? (batches.map((b) => ({ batchId: b.batchId, code: b.code, expiresOn: b.expiresOn, qty: b.qtyMilli / 1000 })) as Prisma.InputJsonValue) : Prisma.DbNull,
+        batches: batches.length
+          ? (batches.map((b) => ({
+              batchId: b.batchId,
+              code: b.code,
+              expiresOn: b.expiresOn,
+              qty: b.qtyMilli / 1000,
+            })) as Prisma.InputJsonValue)
+          : Prisma.DbNull,
         note: m.note ?? null,
         negative: m.qtyMilli < 0 && after < 0,
         createdBy: m.createdBy ?? null,
@@ -128,7 +163,13 @@ export class StockLedger {
     if (m.qtyMilli > 0) {
       const parts = m.batchSplit?.length
         ? m.batchSplit
-        : [{ code: m.batch?.code || autoCode(m.kind), expiresOn: m.batch?.expiresOn ?? null, qtyMilli: m.qtyMilli }];
+        : [
+            {
+              code: m.batch?.code || autoCode(m.kind),
+              expiresOn: m.batch?.expiresOn ?? null,
+              qtyMilli: m.qtyMilli,
+            },
+          ];
       const out: MoveResult['batches'] = [];
       for (const p of parts) {
         if (p.qtyMilli <= 0) continue;
@@ -154,7 +195,12 @@ export class StockLedger {
       where: { locationId: m.locationId, itemId: m.item.id, qtyRemaining: { gt: 0 } },
       select: { id: true, code: true, expiresOn: true, qtyRemaining: true, receivedAt: true },
     });
-    const defs = open.map((b) => ({ id: b.id, remainingMilli: milli(b.qtyRemaining), expiresOn: b.expiresOn ? ymd(b.expiresOn) : null, receivedAt: b.receivedAt.toISOString() }));
+    const defs = open.map((b) => ({
+      id: b.id,
+      remainingMilli: milli(b.qtyRemaining),
+      expiresOn: b.expiresOn ? ymd(b.expiresOn) : null,
+      receivedAt: b.receivedAt.toISOString(),
+    }));
     let need = -m.qtyMilli;
     const picks: { batchId: string; qtyMilli: number }[] = [];
     const first = m.batchId ? defs.find((d) => d.id === m.batchId) : undefined;
@@ -163,12 +209,23 @@ export class StockLedger {
       if (take > 0) picks.push({ batchId: first.id, qtyMilli: take });
       need -= take;
     }
-    if (need > 0) picks.push(...fefo(defs.filter((d) => d.id !== first?.id), need).picks);
+    if (need > 0)
+      picks.push(
+        ...fefo(
+          defs.filter((d) => d.id !== first?.id),
+          need,
+        ).picks,
+      );
     const out: MoveResult['batches'] = [];
     for (const p of picks) {
       await tx.$executeRaw`UPDATE stock_batches SET qty_remaining = qty_remaining - ${dec3(p.qtyMilli)} WHERE id = ${p.batchId}::uuid`;
       const b = open.find((x) => x.id === p.batchId)!;
-      out.push({ batchId: b.id, code: b.code, expiresOn: b.expiresOn ? ymd(b.expiresOn) : null, qtyMilli: p.qtyMilli });
+      out.push({
+        batchId: b.id,
+        code: b.code,
+        expiresOn: b.expiresOn ? ymd(b.expiresOn) : null,
+        qtyMilli: p.qtyMilli,
+      });
     }
     return out;
   }
@@ -180,7 +237,10 @@ export class StockLedger {
    * recipe copied onto the item when it was ordered. `itemIds` limits it to items that just started.
    * Returns the cost of goods taken.
    */
-  async consumeOrder(tx: Tx, input: { tenantId: string; orderId: string; itemIds?: string[]; userId?: string | null }): Promise<number> {
+  async consumeOrder(
+    tx: Tx,
+    input: { tenantId: string; orderId: string; itemIds?: string[]; userId?: string | null },
+  ): Promise<number> {
     const items = await tx.orderItem.findMany({
       where: {
         orderId: input.orderId,
@@ -192,7 +252,10 @@ export class StockLedger {
       select: { id: true, qty: true, recipe: true },
     });
     if (!items.length) return 0;
-    const order = await tx.order.findUniqueOrThrow({ where: { id: input.orderId }, select: { outletId: true, number: true } });
+    const order = await tx.order.findUniqueOrThrow({
+      where: { id: input.orderId },
+      select: { outletId: true, number: true },
+    });
     const locationId = await this.outletLocation(tx, input.tenantId, order.outletId);
 
     const moves: { orderItemId: string; itemId: string; qtyMilli: number }[] = [];
@@ -202,8 +265,13 @@ export class StockLedger {
         if (q > 0) moves.push({ orderItemId: i.id, itemId: r.itemId, qtyMilli: q });
       }
     }
-    moves.sort((a, b) => (a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : a.orderItemId < b.orderItemId ? -1 : 1));
-    const info = await this.items(tx, moves.map((x) => x.itemId));
+    moves.sort((a, b) =>
+      a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : a.orderItemId < b.orderItemId ? -1 : 1,
+    );
+    const info = await this.items(
+      tx,
+      moves.map((x) => x.itemId),
+    );
     const costByItem = new Map<string, number>();
     for (const mv of moves) {
       const it = info.get(mv.itemId);
@@ -227,7 +295,14 @@ export class StockLedger {
       total += c;
       await tx.orderItem.update({ where: { id: i.id }, data: { consumedAt: now, cost: BigInt(c) } });
     }
-    await tx.outboxEvent.create({ data: { tenantId: input.tenantId, type: 'stock.consumed', aggregateId: input.orderId, payload: { locationId, cost: total, items: items.length } } });
+    await tx.outboxEvent.create({
+      data: {
+        tenantId: input.tenantId,
+        type: 'stock.consumed',
+        aggregateId: input.orderId,
+        payload: { locationId, cost: total, items: items.length },
+      },
+    });
     return total;
   }
 
@@ -236,11 +311,29 @@ export class StockLedger {
    * they are written off as waste (records only; the stock left with the sale). `share` is the part
    * of the order this covers, e.g. a partial refund.
    */
-  async wasteFromOrder(tx: Tx, input: { tenantId: string; orderId: string; reason: 'returned' | 'voided'; share: { num: number; den: number }; userId?: string | null; note?: string }) {
+  async wasteFromOrder(
+    tx: Tx,
+    input: {
+      tenantId: string;
+      orderId: string;
+      reason: 'returned' | 'voided';
+      share: { num: number; den: number };
+      userId?: string | null;
+      note?: string;
+    },
+  ) {
     if (input.share.num <= 0 || input.share.den <= 0) return 0;
-    const itemIds = (await tx.orderItem.findMany({ where: { orderId: input.orderId, consumedAt: { not: null } }, select: { id: true } })).map((i) => i.id);
+    const itemIds = (
+      await tx.orderItem.findMany({
+        where: { orderId: input.orderId, consumedAt: { not: null } },
+        select: { id: true },
+      })
+    ).map((i) => i.id);
     if (!itemIds.length) return 0;
-    const moves = await tx.stockMovement.findMany({ where: { sourceType: 'order_item', sourceId: { in: itemIds }, kind: 'sale' }, orderBy: { id: 'asc' } });
+    const moves = await tx.stockMovement.findMany({
+      where: { sourceType: 'order_item', sourceId: { in: itemIds }, kind: 'sale' },
+      orderBy: { id: 'asc' },
+    });
     const f = Math.min(input.share.num / input.share.den, 1);
     let total = 0;
     for (const mv of moves) {
@@ -249,7 +342,18 @@ export class StockLedger {
       if (q <= 0) continue;
       total += v;
       await tx.wasteRecord.create({
-        data: { tenantId: input.tenantId, locationId: mv.locationId, itemId: mv.itemId, qty: dec3(q), value: BigInt(Math.max(v, 0)), reason: input.reason, note: input.note ?? null, sourceType: 'order', sourceId: input.orderId, createdBy: input.userId ?? null },
+        data: {
+          tenantId: input.tenantId,
+          locationId: mv.locationId,
+          itemId: mv.itemId,
+          qty: dec3(q),
+          value: BigInt(Math.max(v, 0)),
+          reason: input.reason,
+          note: input.note ?? null,
+          sourceType: 'order',
+          sourceId: input.orderId,
+          createdBy: input.userId ?? null,
+        },
       });
     }
     return total;

@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ChevronsLeft, ChevronsRight, LogOut, Menu, Moon, Search, Sun, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { api, ApiError, type Me } from '@/lib/api';
 import { can, useMe } from '@/lib/hooks';
@@ -96,16 +96,20 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         )}
       </div>
-      {nav.map((n) => {
+      <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1">
+      {nav.map((n, i) => {
         const active = current?.href === n.href;
+        const heading = n.group && n.group !== nav[i - 1]?.group ? n.group : null;
         return (
+          <Fragment key={n.href}>
+          {heading && i > 0 && collapsed && !mobile && <hr className="mx-2 my-2 border-shell-line" aria-hidden />}
+          {heading && (!collapsed || mobile) && <p className={cn('px-3 pb-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-shell-muted', i > 0 && 'pt-4')}>{heading}</p>}
           <Link
-            key={n.href}
             href={n.href}
             title={collapsed && !mobile ? n.label : undefined}
             aria-current={active ? 'page' : undefined}
             className={cn(
-              'flex min-h-11 items-center gap-3 rounded-md px-3 text-sm font-medium text-shell-muted hover:bg-shell-2 hover:text-shell-text',
+              'flex min-h-10 shrink-0 items-center gap-3 rounded-md px-3 text-sm font-medium text-shell-muted hover:bg-shell-2 hover:text-shell-text',
               active && 'bg-shell-2 font-semibold text-shell-text shadow-[inset_3px_0_0_var(--copper)]',
               collapsed && !mobile && 'justify-center px-0',
             )}
@@ -113,8 +117,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             <n.icon className="h-[18px] w-[18px] shrink-0" aria-hidden />
             {(!collapsed || mobile) && n.label}
           </Link>
+          </Fragment>
         );
       })}
+      </div>
       {!mobile && (
         <button
           onClick={() => setCollapsed(!collapsed)}

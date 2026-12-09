@@ -1,4 +1,16 @@
-import { Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req } from '@nestjs/common';
+import {
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Put,
+  Query,
+  Req,
+} from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import {
   adjustmentSchema,
@@ -19,7 +31,14 @@ import {
 } from '@tenant-os/contracts';
 import type { Request } from 'express';
 import { z } from 'zod';
-import { canAccessOutlet, clientIp, RequirePermissions, TenantAuthParam, TenantRequired, type TenantAuth } from '../../common/auth-context';
+import {
+  canAccessOutlet,
+  clientIp,
+  RequirePermissions,
+  TenantAuthParam,
+  TenantRequired,
+  type TenantAuth,
+} from '../../common/auth-context';
 import { badRequest, forbidden } from '../../common/errors';
 import { ApiZodBody, ZBody, ZQuery } from '../../common/zod';
 import { DbService } from '../../infra/db.service';
@@ -43,7 +62,13 @@ const movementQuery = z
     pageSize: z.coerce.number().int().min(1).max(200).default(50),
   })
   .strict();
-const wasteQuery = z.object({ locationId: uuid, from: z.string().datetime({ offset: true }).optional(), to: z.string().datetime({ offset: true }).optional() }).strict();
+const wasteQuery = z
+  .object({
+    locationId: uuid,
+    from: z.string().datetime({ offset: true }).optional(),
+    to: z.string().datetime({ offset: true }).optional(),
+  })
+  .strict();
 const ruleBody = z.object({ locationId: uuid, itemId: uuid }).strict();
 
 @ApiTags('inventory')
@@ -60,15 +85,25 @@ export class InventoryController {
   @Get('locations')
   @TenantRequired()
   @RequirePermissions('inventory.read')
-  locations(@TenantAuthParam() auth: TenantAuth, @Query('all') all?: string) {
-    return this.db.tenant(ctx(auth), (tx) => this.inv.locations(tx, auth, { includeArchived: all === '1' }));
+  locations(
+    @TenantAuthParam() auth: TenantAuth,
+    @Query('all') all?: string,
+    @Query('forTransfer') forTransfer?: string,
+  ) {
+    return this.db.tenant(ctx(auth), (tx) =>
+      this.inv.locations(tx, auth, { includeArchived: all === '1', everyLocation: forTransfer === '1' }),
+    );
   }
 
   @Post('locations')
   @TenantRequired()
   @RequirePermissions('inventory.manage')
   @ApiZodBody(locationSchema)
-  createLocation(@TenantAuthParam() auth: TenantAuth, @ZBody(locationSchema) body: z.infer<typeof locationSchema>, @Req() req: Request) {
+  createLocation(
+    @TenantAuthParam() auth: TenantAuth,
+    @ZBody(locationSchema) body: z.infer<typeof locationSchema>,
+    @Req() req: Request,
+  ) {
     return this.db.tenant(ctx(auth), (tx) => this.inv.createLocation(tx, auth, body.name, clientIp(req)));
   }
 
@@ -76,7 +111,12 @@ export class InventoryController {
   @TenantRequired()
   @RequirePermissions('inventory.manage')
   @ApiZodBody(locationUpdateSchema)
-  updateLocation(@TenantAuthParam() auth: TenantAuth, @Param('id', ParseUUIDPipe) id: string, @ZBody(locationUpdateSchema) body: z.infer<typeof locationUpdateSchema>, @Req() req: Request) {
+  updateLocation(
+    @TenantAuthParam() auth: TenantAuth,
+    @Param('id', ParseUUIDPipe) id: string,
+    @ZBody(locationUpdateSchema) body: z.infer<typeof locationUpdateSchema>,
+    @Req() req: Request,
+  ) {
     return this.db.tenant(ctx(auth), (tx) => this.inv.updateLocation(tx, auth, id, body, clientIp(req)));
   }
 
@@ -92,7 +132,11 @@ export class InventoryController {
   @TenantRequired()
   @RequirePermissions('inventory.manage')
   @ApiZodBody(inventoryItemSchema)
-  createItem(@TenantAuthParam() auth: TenantAuth, @ZBody(inventoryItemSchema) body: z.infer<typeof inventoryItemSchema>, @Req() req: Request) {
+  createItem(
+    @TenantAuthParam() auth: TenantAuth,
+    @ZBody(inventoryItemSchema) body: z.infer<typeof inventoryItemSchema>,
+    @Req() req: Request,
+  ) {
     return this.db.tenant(ctx(auth), (tx) => this.inv.createItem(tx, auth, body, clientIp(req)));
   }
 
@@ -100,14 +144,23 @@ export class InventoryController {
   @TenantRequired()
   @RequirePermissions('inventory.manage')
   @ApiZodBody(inventoryItemUpdateSchema)
-  updateItem(@TenantAuthParam() auth: TenantAuth, @Param('id', ParseUUIDPipe) id: string, @ZBody(inventoryItemUpdateSchema) body: z.infer<typeof inventoryItemUpdateSchema>, @Req() req: Request) {
+  updateItem(
+    @TenantAuthParam() auth: TenantAuth,
+    @Param('id', ParseUUIDPipe) id: string,
+    @ZBody(inventoryItemUpdateSchema) body: z.infer<typeof inventoryItemUpdateSchema>,
+    @Req() req: Request,
+  ) {
     return this.db.tenant(ctx(auth), (tx) => this.inv.updateItem(tx, auth, id, body, clientIp(req)));
   }
 
   @Get('items/:id/stock')
   @TenantRequired()
   @RequirePermissions('inventory.read')
-  itemStock(@TenantAuthParam() auth: TenantAuth, @Param('id', ParseUUIDPipe) id: string, @ZQuery(locQuery) q: z.infer<typeof locQuery>) {
+  itemStock(
+    @TenantAuthParam() auth: TenantAuth,
+    @Param('id', ParseUUIDPipe) id: string,
+    @ZQuery(locQuery) q: z.infer<typeof locQuery>,
+  ) {
     return this.db.tenant(ctx(auth), (tx) => this.inv.itemStock(tx, auth, id, q.locationId));
   }
 
@@ -130,15 +183,25 @@ export class InventoryController {
   @TenantRequired()
   @RequirePermissions('inventory.manage')
   @ApiZodBody(reorderRuleSchema)
-  setRule(@TenantAuthParam() auth: TenantAuth, @ZBody(reorderRuleSchema) body: z.infer<typeof reorderRuleSchema>, @Req() req: Request) {
+  setRule(
+    @TenantAuthParam() auth: TenantAuth,
+    @ZBody(reorderRuleSchema) body: z.infer<typeof reorderRuleSchema>,
+    @Req() req: Request,
+  ) {
     return this.db.tenant(ctx(auth), (tx) => this.inv.setRule(tx, auth, body, clientIp(req)));
   }
 
   @Delete('reorder-rules')
   @TenantRequired()
   @RequirePermissions('inventory.manage')
-  removeRule(@TenantAuthParam() auth: TenantAuth, @ZQuery(ruleBody) q: z.infer<typeof ruleBody>, @Req() req: Request) {
-    return this.db.tenant(ctx(auth), (tx) => this.inv.setRule(tx, auth, { ...q, remove: true }, clientIp(req)));
+  removeRule(
+    @TenantAuthParam() auth: TenantAuth,
+    @ZQuery(ruleBody) q: z.infer<typeof ruleBody>,
+    @Req() req: Request,
+  ) {
+    return this.db.tenant(ctx(auth), (tx) =>
+      this.inv.setRule(tx, auth, { ...q, remove: true }, clientIp(req)),
+    );
   }
 
   // ---------------------------------------------------------------- receipts, waste, corrections
@@ -146,7 +209,11 @@ export class InventoryController {
   @TenantRequired()
   @RequirePermissions('inventory.receive')
   @ApiZodBody(receiptSchema)
-  receive(@TenantAuthParam() auth: TenantAuth, @ZBody(receiptSchema) body: z.infer<typeof receiptSchema>, @Req() req: Request) {
+  receive(
+    @TenantAuthParam() auth: TenantAuth,
+    @ZBody(receiptSchema) body: z.infer<typeof receiptSchema>,
+    @Req() req: Request,
+  ) {
     return this.db.tenant(ctx(auth), (tx) => this.inv.receive(tx, auth, body, clientIp(req)));
   }
 
@@ -161,7 +228,11 @@ export class InventoryController {
   @TenantRequired()
   @RequirePermissions('inventory.adjust')
   @ApiZodBody(wasteSchema)
-  waste(@TenantAuthParam() auth: TenantAuth, @ZBody(wasteSchema) body: z.infer<typeof wasteSchema>, @Req() req: Request) {
+  waste(
+    @TenantAuthParam() auth: TenantAuth,
+    @ZBody(wasteSchema) body: z.infer<typeof wasteSchema>,
+    @Req() req: Request,
+  ) {
     return this.db.tenant(ctx(auth), (tx) => this.inv.waste(tx, auth, body, clientIp(req)));
   }
 
@@ -176,7 +247,11 @@ export class InventoryController {
   @TenantRequired()
   @RequirePermissions('inventory.adjust')
   @ApiZodBody(adjustmentSchema)
-  adjust(@TenantAuthParam() auth: TenantAuth, @ZBody(adjustmentSchema) body: z.infer<typeof adjustmentSchema>, @Req() req: Request) {
+  adjust(
+    @TenantAuthParam() auth: TenantAuth,
+    @ZBody(adjustmentSchema) body: z.infer<typeof adjustmentSchema>,
+    @Req() req: Request,
+  ) {
     return this.db.tenant(ctx(auth), (tx) => this.inv.adjust(tx, auth, body, clientIp(req)));
   }
 
@@ -184,8 +259,13 @@ export class InventoryController {
   @Get('transfers')
   @TenantRequired()
   @RequirePermissions('inventory.read')
-  listTransfers(@TenantAuthParam() auth: TenantAuth, @Query('status') status?: string, @Query('locationId') locationId?: string) {
-    if (locationId && !uuid.safeParse(locationId).success) throw badRequest('VALIDATION', 'Lokasi tidak valid');
+  listTransfers(
+    @TenantAuthParam() auth: TenantAuth,
+    @Query('status') status?: string,
+    @Query('locationId') locationId?: string,
+  ) {
+    if (locationId && !uuid.safeParse(locationId).success)
+      throw badRequest('VALIDATION', 'Lokasi tidak valid');
     return this.db.tenant(ctx(auth), (tx) => this.transfers.list(tx, auth, { status, locationId }));
   }
 
@@ -200,7 +280,11 @@ export class InventoryController {
   @TenantRequired()
   @RequirePermissions('inventory.transfer')
   @ApiZodBody(transferCreateSchema)
-  createTransfer(@TenantAuthParam() auth: TenantAuth, @ZBody(transferCreateSchema) body: z.infer<typeof transferCreateSchema>, @Req() req: Request) {
+  createTransfer(
+    @TenantAuthParam() auth: TenantAuth,
+    @ZBody(transferCreateSchema) body: z.infer<typeof transferCreateSchema>,
+    @Req() req: Request,
+  ) {
     return this.db.tenant(ctx(auth), (tx) => this.transfers.create(tx, auth, body, clientIp(req)));
   }
 
@@ -208,7 +292,11 @@ export class InventoryController {
   @HttpCode(200)
   @TenantRequired()
   @RequirePermissions('inventory.approve')
-  approveTransfer(@TenantAuthParam() auth: TenantAuth, @Param('id', ParseUUIDPipe) id: string, @Req() req: Request) {
+  approveTransfer(
+    @TenantAuthParam() auth: TenantAuth,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
+  ) {
     return this.db.tenant(ctx(auth), (tx) => this.transfers.approve(tx, auth, id, clientIp(req)));
   }
 
@@ -217,7 +305,12 @@ export class InventoryController {
   @TenantRequired()
   @RequirePermissions('inventory.transfer')
   @ApiZodBody(transferQtySchema)
-  sendTransfer(@TenantAuthParam() auth: TenantAuth, @Param('id', ParseUUIDPipe) id: string, @ZBody(transferQtySchema) body: z.infer<typeof transferQtySchema>, @Req() req: Request) {
+  sendTransfer(
+    @TenantAuthParam() auth: TenantAuth,
+    @Param('id', ParseUUIDPipe) id: string,
+    @ZBody(transferQtySchema) body: z.infer<typeof transferQtySchema>,
+    @Req() req: Request,
+  ) {
     return this.db.tenant(ctx(auth), (tx) => this.transfers.send(tx, auth, id, body, clientIp(req)));
   }
 
@@ -226,7 +319,12 @@ export class InventoryController {
   @TenantRequired()
   @RequirePermissions('inventory.transfer')
   @ApiZodBody(transferQtySchema)
-  receiveTransfer(@TenantAuthParam() auth: TenantAuth, @Param('id', ParseUUIDPipe) id: string, @ZBody(transferQtySchema) body: z.infer<typeof transferQtySchema>, @Req() req: Request) {
+  receiveTransfer(
+    @TenantAuthParam() auth: TenantAuth,
+    @Param('id', ParseUUIDPipe) id: string,
+    @ZBody(transferQtySchema) body: z.infer<typeof transferQtySchema>,
+    @Req() req: Request,
+  ) {
     return this.db.tenant(ctx(auth), (tx) => this.transfers.receive(tx, auth, id, body, clientIp(req)));
   }
 
@@ -235,7 +333,12 @@ export class InventoryController {
   @TenantRequired()
   @RequirePermissions('inventory.transfer')
   @ApiZodBody(transferCancelSchema)
-  cancelTransfer(@TenantAuthParam() auth: TenantAuth, @Param('id', ParseUUIDPipe) id: string, @ZBody(transferCancelSchema) body: z.infer<typeof transferCancelSchema>, @Req() req: Request) {
+  cancelTransfer(
+    @TenantAuthParam() auth: TenantAuth,
+    @Param('id', ParseUUIDPipe) id: string,
+    @ZBody(transferCancelSchema) body: z.infer<typeof transferCancelSchema>,
+    @Req() req: Request,
+  ) {
     return this.db.tenant(ctx(auth), (tx) => this.transfers.cancel(tx, auth, id, body.reason, clientIp(req)));
   }
 
@@ -244,7 +347,8 @@ export class InventoryController {
   @TenantRequired()
   @RequirePermissions('inventory.read')
   listCounts(@TenantAuthParam() auth: TenantAuth, @Query('locationId') locationId?: string) {
-    if (locationId && !uuid.safeParse(locationId).success) throw badRequest('VALIDATION', 'Lokasi tidak valid');
+    if (locationId && !uuid.safeParse(locationId).success)
+      throw badRequest('VALIDATION', 'Lokasi tidak valid');
     return this.db.tenant(ctx(auth), (tx) => this.counts.list(tx, auth, locationId));
   }
 
@@ -259,7 +363,11 @@ export class InventoryController {
   @TenantRequired()
   @RequirePermissions('inventory.count')
   @ApiZodBody(countCreateSchema)
-  createCount(@TenantAuthParam() auth: TenantAuth, @ZBody(countCreateSchema) body: z.infer<typeof countCreateSchema>, @Req() req: Request) {
+  createCount(
+    @TenantAuthParam() auth: TenantAuth,
+    @ZBody(countCreateSchema) body: z.infer<typeof countCreateSchema>,
+    @Req() req: Request,
+  ) {
     return this.db.tenant(ctx(auth), (tx) => this.counts.create(tx, auth, body, clientIp(req)));
   }
 
@@ -267,7 +375,11 @@ export class InventoryController {
   @TenantRequired()
   @RequirePermissions('inventory.count')
   @ApiZodBody(countLinesSchema)
-  enterCount(@TenantAuthParam() auth: TenantAuth, @Param('id', ParseUUIDPipe) id: string, @ZBody(countLinesSchema) body: z.infer<typeof countLinesSchema>) {
+  enterCount(
+    @TenantAuthParam() auth: TenantAuth,
+    @Param('id', ParseUUIDPipe) id: string,
+    @ZBody(countLinesSchema) body: z.infer<typeof countLinesSchema>,
+  ) {
     return this.db.tenant(ctx(auth), (tx) => this.counts.enter(tx, auth, id, body.lines));
   }
 
@@ -275,7 +387,11 @@ export class InventoryController {
   @HttpCode(200)
   @TenantRequired()
   @RequirePermissions('inventory.approve')
-  postCount(@TenantAuthParam() auth: TenantAuth, @Param('id', ParseUUIDPipe) id: string, @Req() req: Request) {
+  postCount(
+    @TenantAuthParam() auth: TenantAuth,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
+  ) {
     return this.db.tenant(ctx(auth), (tx) => this.counts.post(tx, auth, id, clientIp(req)));
   }
 
@@ -283,7 +399,11 @@ export class InventoryController {
   @HttpCode(200)
   @TenantRequired()
   @RequirePermissions('inventory.count')
-  cancelCount(@TenantAuthParam() auth: TenantAuth, @Param('id', ParseUUIDPipe) id: string, @Req() req: Request) {
+  cancelCount(
+    @TenantAuthParam() auth: TenantAuth,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
+  ) {
     return this.db.tenant(ctx(auth), (tx) => this.counts.cancel(tx, auth, id, clientIp(req)));
   }
 }
@@ -311,7 +431,13 @@ export class RecipesController {
 
   private async firstOutlet(auth: TenantAuth, outletId?: string) {
     if (outletId || auth.device || !auth.tenant.allOutlets) return this.outlet(auth, outletId);
-    const o = await this.db.tenant(ctx(auth), (tx) => tx.outlet.findFirst({ where: { status: 'active' }, orderBy: { createdAt: 'asc' }, select: { id: true } }));
+    const o = await this.db.tenant(ctx(auth), (tx) =>
+      tx.outlet.findFirst({
+        where: { status: 'active' },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+      }),
+    );
     if (!o) throw badRequest('OUTLET_REQUIRED', 'Belum ada outlet');
     return o.id;
   }
@@ -335,7 +461,11 @@ export class RecipesController {
   @Get('products/:id')
   @TenantRequired()
   @RequirePermissions('recipes.manage')
-  async detail(@TenantAuthParam() auth: TenantAuth, @Param('id', ParseUUIDPipe) id: string, @ZQuery(outletQuery) q: z.infer<typeof outletQuery>) {
+  async detail(
+    @TenantAuthParam() auth: TenantAuth,
+    @Param('id', ParseUUIDPipe) id: string,
+    @ZQuery(outletQuery) q: z.infer<typeof outletQuery>,
+  ) {
     const outletId = await this.firstOutlet(auth, q.outletId);
     return this.db.tenant(ctx(auth), (tx) => this.recipes.detail(tx, auth.tenant.id, id, outletId));
   }
@@ -344,10 +474,28 @@ export class RecipesController {
   @TenantRequired()
   @RequirePermissions('recipes.manage')
   @ApiZodBody(recipeSaveSchema)
-  saveProduct(@TenantAuthParam() auth: TenantAuth, @Param('id', ParseUUIDPipe) id: string, @ZBody(recipeSaveSchema) body: z.infer<typeof recipeSaveSchema>, @Req() req: Request) {
+  saveProduct(
+    @TenantAuthParam() auth: TenantAuth,
+    @Param('id', ParseUUIDPipe) id: string,
+    @ZBody(recipeSaveSchema) body: z.infer<typeof recipeSaveSchema>,
+    @Req() req: Request,
+  ) {
     return this.db.tenant(ctx(auth), async (tx) => {
-      const v = await this.recipes.save(tx, { tenantId: auth.tenant.id, userId: auth.user.id, productId: id, body });
-      await this.audit.log(tx, { tenantId: auth.tenant.id, actorUserId: auth.user.id, action: 'recipe.saved', entityType: 'product', entityId: id, data: { version: v.version, effectiveFrom: v.effectiveFrom.toISOString(), lines: body.lines.length }, ip: clientIp(req) });
+      const v = await this.recipes.save(tx, {
+        tenantId: auth.tenant.id,
+        userId: auth.user.id,
+        productId: id,
+        body,
+      });
+      await this.audit.log(tx, {
+        tenantId: auth.tenant.id,
+        actorUserId: auth.user.id,
+        action: 'recipe.saved',
+        entityType: 'product',
+        entityId: id,
+        data: { version: v.version, effectiveFrom: v.effectiveFrom.toISOString(), lines: body.lines.length },
+        ip: clientIp(req),
+      });
       return { id: v.id, version: v.version, effectiveFrom: v.effectiveFrom };
     });
   }
@@ -356,10 +504,28 @@ export class RecipesController {
   @TenantRequired()
   @RequirePermissions('recipes.manage')
   @ApiZodBody(recipeSaveSchema)
-  saveOption(@TenantAuthParam() auth: TenantAuth, @Param('id', ParseUUIDPipe) id: string, @ZBody(recipeSaveSchema) body: z.infer<typeof recipeSaveSchema>, @Req() req: Request) {
+  saveOption(
+    @TenantAuthParam() auth: TenantAuth,
+    @Param('id', ParseUUIDPipe) id: string,
+    @ZBody(recipeSaveSchema) body: z.infer<typeof recipeSaveSchema>,
+    @Req() req: Request,
+  ) {
     return this.db.tenant(ctx(auth), async (tx) => {
-      const v = await this.recipes.save(tx, { tenantId: auth.tenant.id, userId: auth.user.id, optionId: id, body });
-      await this.audit.log(tx, { tenantId: auth.tenant.id, actorUserId: auth.user.id, action: 'recipe.saved', entityType: 'modifier_option', entityId: id, data: { version: v.version, effectiveFrom: v.effectiveFrom.toISOString(), lines: body.lines.length }, ip: clientIp(req) });
+      const v = await this.recipes.save(tx, {
+        tenantId: auth.tenant.id,
+        userId: auth.user.id,
+        optionId: id,
+        body,
+      });
+      await this.audit.log(tx, {
+        tenantId: auth.tenant.id,
+        actorUserId: auth.user.id,
+        action: 'recipe.saved',
+        entityType: 'modifier_option',
+        entityId: id,
+        data: { version: v.version, effectiveFrom: v.effectiveFrom.toISOString(), lines: body.lines.length },
+        ip: clientIp(req),
+      });
       return { id: v.id, version: v.version, effectiveFrom: v.effectiveFrom };
     });
   }
