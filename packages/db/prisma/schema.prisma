@@ -1967,3 +1967,64 @@ model OrderFeedback {
   @@index([tenantId, createdAt(sort: Desc)])
   @@map("order_feedback")
 }
+
+// ================================================================ Phase 8: cash drawer
+
+enum CashSessionStatus {
+  open
+  closed
+}
+
+enum CashMovementKind {
+  float_in
+  drop
+  expense
+  no_sale
+}
+
+/// A till's cash drawer from opening float to count. Optional: selling never waits for one.
+model CashSession {
+  id           String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String            @map("tenant_id") @db.Uuid
+  outletId     String            @map("outlet_id") @db.Uuid
+  deviceId     String            @map("device_id") @db.Uuid
+  status       CashSessionStatus @default(open)
+  openingFloat BigInt            @map("opening_float")
+  openedBy     String            @map("opened_by") @db.Uuid
+  openedAt     DateTime          @default(now()) @map("opened_at") @db.Timestamptz(3)
+  expectedCash BigInt?           @map("expected_cash")
+  countedCash  BigInt?           @map("counted_cash")
+  variance     BigInt?
+  closedBy     String?           @map("closed_by") @db.Uuid
+  closedAt     DateTime?         @map("closed_at") @db.Timestamptz(3)
+  closeNote    String?           @map("close_note")
+  journalId    String?           @map("journal_id") @db.Uuid
+  movements    CashMovement[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, outletId, openedAt])
+  @@map("cash_sessions")
+}
+
+/// Cash put into or taken out of the drawer outside a sale, or the drawer opened without a sale.
+model CashMovement {
+  id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId       String           @map("tenant_id") @db.Uuid
+  sessionId      String?          @map("session_id") @db.Uuid
+  outletId       String           @map("outlet_id") @db.Uuid
+  deviceId       String           @map("device_id") @db.Uuid
+  kind           CashMovementKind
+  amount         BigInt
+  reason         String
+  idempotencyKey String           @map("idempotency_key")
+  createdBy      String           @map("created_by") @db.Uuid
+  approvedBy     String?          @map("approved_by") @db.Uuid
+  journalId      String?          @map("journal_id") @db.Uuid
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  session        CashSession?     @relation(fields: [tenantId, sessionId], references: [tenantId, id])
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([sessionId])
+  @@index([tenantId, deviceId, createdAt])
+  @@map("cash_movements")
+}

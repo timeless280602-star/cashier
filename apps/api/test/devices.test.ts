@@ -54,8 +54,8 @@ describe('device activation and PIN login', () => {
     expect(login.status).toBe(200);
     const me = await tablet.get('/auth/me');
     expect(me.body.device.outletId).toBe(s.outlet);
-    // device sessions are capped at POS/KDS work, plus the sales approvals the manager's role holds
-    expect(me.body.tenant.permissions.sort()).toEqual(['catalog.availability', 'kds.access', 'pos.access', 'reservations.manage', 'sales.discount', 'sales.refund', 'sales.void']);
+    // device sessions are capped at POS/KDS work, plus the sales and cash approvals the manager's role holds
+    expect(me.body.tenant.permissions.sort()).toEqual(['cash.manage', 'catalog.availability', 'kds.access', 'pos.access', 'pos.drawer', 'reservations.manage', 'sales.discount', 'sales.refund', 'sales.review', 'sales.void']);
     // the manager can see members on a laptop, but not from the shared tablet
     expect((await s.manager.c.get('/members')).status).toBe(200);
     expect((await tablet.get('/members')).status).toBe(403);

@@ -26,6 +26,7 @@ export const SOURCE_LABEL: Record<string, string> = {
   expense: 'Biaya',
   expense_void: 'Biaya dibatalkan',
   cash_transfer: 'Pindah kas/bank',
+  cash_drawer: 'Laci kas',
   manual: 'Jurnal manual',
   reversal: 'Pembalik',
 };

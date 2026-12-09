@@ -25,6 +25,10 @@ export const DEVICE_PERMISSIONS = [
   'sales.void',
   'sales.refund',
   'reservations.manage',
+  // Phase 8: the till's cash drawer; a manager on the till may move cash and clear refused offline sales
+  'pos.drawer',
+  'cash.manage',
+  'sales.review',
 ];
 const TOUCH_EVERY_MS = 5 * 60_000;
 

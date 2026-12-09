@@ -8,3 +8,4 @@ export * from './finance';
 export * from './customers';
 export * from './insight';
 export * from './offline';
+export * from './drawer';

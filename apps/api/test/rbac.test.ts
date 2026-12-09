@@ -57,7 +57,7 @@ describe('privilege escalation', () => {
     outlet = owner.me.tenant.outlets[0].id;
     // A custom role that may manage staff but not devices, roles, or settings. It holds every
     // cashier permission, so inviting a cashier is not an escalation.
-    const r = await owner.c.post('/roles', { name: 'Supervisor', permissions: ['member.read', 'member.manage', 'pos.access', 'catalog.availability', 'reservations.manage'] });
+    const r = await owner.c.post('/roles', { name: 'Supervisor', permissions: ['member.read', 'member.manage', 'pos.access', 'catalog.availability', 'reservations.manage', 'pos.drawer'] });
     expect(r.status).toBe(201);
     const email = `sup${Date.now()}@test.dev`;
     const inv = await owner.c.post('/invitations', { email, roleId: r.body.id, outletIds: [outlet] });

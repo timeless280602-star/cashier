@@ -24,6 +24,8 @@ import { BillsService } from './modules/operations/bills.service';
 import { FloorService } from './modules/operations/floor.service';
 import { KitchenService } from './modules/operations/kitchen.service';
 import { OperationsController } from './modules/operations/operations.controller';
+import { DrawerController } from './modules/sales/drawer.controller';
+import { DrawerService } from './modules/sales/drawer.service';
 import { OfflineSyncController } from './modules/sales/offline.controller';
 import { OfflineSyncService } from './modules/sales/offline.service';
 import { SalesController } from './modules/sales/sales.controller';
@@ -66,6 +68,7 @@ import { InsightService } from './modules/insight/insight.service';
     CatalogController,
     SalesController,
     OfflineSyncController,
+    DrawerController,
     WebhooksController,
     SelfOrderPublicController,
     SelfOrderController,
@@ -91,6 +94,7 @@ import { InsightService } from './modules/insight/insight.service';
     BillsService,
     SalesService,
     OfflineSyncService,
+    DrawerService,
     SelfOrderService,
     StockLedger,
     RecipeService,
