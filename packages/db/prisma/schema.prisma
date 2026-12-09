@@ -145,6 +145,9 @@ model Outlet {
   settings  OutletSalesSettings?
   products  ProductOutlet[]
   orders    Order[]
+  stations  Station[]
+  areas     DiningArea[]
+  tables    DiningTable[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -231,6 +234,7 @@ model Device {
   activationExpiry DateTime?    @map("activation_expiry") @db.Timestamptz(3)
   tokenHash        String?      @unique @map("token_hash") // long-lived device credential
   lastSeenAt       DateTime?    @map("last_seen_at") @db.Timestamptz(3)
+  stationId        String?      @map("station_id") @db.Uuid // KDS: the station this screen shows (null = all)
   createdBy        String       @map("created_by") @db.Uuid
   createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -414,6 +418,21 @@ enum FulfillmentStatus {
   cancelled
 }
 
+enum ItemStatus {
+  pending
+  preparing
+  ready
+  cancelled
+}
+
+enum ReservationStatus {
+  booked
+  seated
+  completed
+  cancelled
+  no_show
+}
+
 enum KitchenTrigger {
   on_paid // bara's flow: the kitchen sees an order once it is fully paid
   on_create // pay-later restaurants: the kitchen sees it immediately
@@ -479,6 +498,8 @@ model Order {
   code               String // short unguessable lookup code (e.g. for a customer barcode)
   type               OrderType
   tableLabel         String?           @map("table_label")
+  tableId            String?           @map("table_id") @db.Uuid
+  tableSessionId     String?           @map("table_session_id") @db.Uuid
   customerName       String?           @map("customer_name")
   note               String?
   paymentStatus      PaymentStatus     @default(unpaid) @map("payment_status")
@@ -499,6 +520,7 @@ model Order {
   pricing            Json // settings snapshot: rates and names applied
   discountApprovedBy String?           @map("discount_approved_by") @db.Uuid
   createdBy          String            @map("created_by") @db.Uuid
+  completedAt        DateTime?         @map("completed_at") @db.Timestamptz(3)
   cancelledAt        DateTime?         @map("cancelled_at") @db.Timestamptz(3)
   cancelReason       String?           @map("cancel_reason")
   cancelledBy        String?           @map("cancelled_by") @db.Uuid
@@ -515,6 +537,7 @@ model Order {
   @@unique([outletId, businessDate, number])
   @@unique([outletId, code])
   @@index([tenantId, outletId, createdAt(sort: Desc)])
+  @@index([tableSessionId])
   @@map("orders")
 }
 
@@ -522,31 +545,36 @@ model Order {
  * Everything needed to reprint or report the line later is copied here (snapshot).
  */
 model OrderItem {
-  id            String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenantId      String  @map("tenant_id") @db.Uuid
-  orderId       String  @map("order_id") @db.Uuid
-  productId     String  @map("product_id") @db.Uuid
+  id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String     @map("tenant_id") @db.Uuid
+  orderId       String     @map("order_id") @db.Uuid
+  productId     String     @map("product_id") @db.Uuid
   position      Int
   name          String
   sku           String
-  basePrice     BigInt  @map("base_price")
-  unitPrice     BigInt  @map("unit_price") // base + modifiers
+  basePrice     BigInt     @map("base_price")
+  unitPrice     BigInt     @map("unit_price") // base + modifiers
   qty           Int
   modifiers     Json // [{groupId, groupName, optionId, name, priceDelta}]
   note          String?
-  discountType  String? @map("discount_type")
-  discountValue BigInt? @map("discount_value")
+  discountType  String?    @map("discount_type")
+  discountValue BigInt?    @map("discount_value")
   gross         BigInt
-  itemDiscount  BigInt  @map("item_discount")
-  orderDiscount BigInt  @map("order_discount")
+  itemDiscount  BigInt     @map("item_discount")
+  orderDiscount BigInt     @map("order_discount")
   net           BigInt
   service       BigInt
   tax           BigInt
   total         BigInt
-  order         Order   @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Cascade)
+  stationId     String?    @map("station_id") @db.Uuid // routed at send-to-kitchen time
+  status        ItemStatus @default(pending)
+  startedAt     DateTime?  @map("started_at") @db.Timestamptz(3)
+  readyAt       DateTime?  @map("ready_at") @db.Timestamptz(3)
+  order         Order      @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Cascade)
 
   @@unique([tenantId, id])
   @@index([orderId])
+  @@index([stationId, status])
   @@map("order_items")
 }
 
@@ -650,4 +678,121 @@ model PaymentWebhookEvent {
 
   @@unique([provider, eventId])
   @@map("payment_webhook_events")
+}
+
+// ================================================================ Phase 3: stations, tables, reservations
+
+/// A preparation station (Kitchen, Bar, ...) of one outlet. Items are routed by category.
+model Station {
+  id        String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String            @map("tenant_id") @db.Uuid
+  outletId  String            @map("outlet_id") @db.Uuid
+  name      String
+  kind      String // kitchen | bar | pastry | other (icon and default colour)
+  isDefault Boolean           @default(false) @map("is_default") // receives items of unrouted categories
+  sortOrder Int               @default(0) @map("sort_order")
+  status    CatalogStatus     @default(active)
+  createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  outlet    Outlet            @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  routes    StationCategory[]
+
+  @@unique([tenantId, id])
+  @@unique([outletId, name])
+  @@map("stations")
+}
+
+model StationCategory {
+  tenantId   String  @map("tenant_id") @db.Uuid
+  outletId   String  @map("outlet_id") @db.Uuid
+  stationId  String  @map("station_id") @db.Uuid
+  categoryId String  @map("category_id") @db.Uuid
+  station    Station @relation(fields: [tenantId, stationId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([stationId, categoryId])
+  @@unique([outletId, categoryId]) // a category goes to one station per outlet
+  @@map("station_categories")
+}
+
+model DiningArea {
+  id        String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String        @map("tenant_id") @db.Uuid
+  outletId  String        @map("outlet_id") @db.Uuid
+  name      String
+  sortOrder Int           @default(0) @map("sort_order")
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  outlet    Outlet        @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  tables    DiningTable[]
+
+  @@unique([tenantId, id])
+  @@unique([outletId, name])
+  @@map("dining_areas")
+}
+
+/// A table on the floor plan. Position and size are in grid units of the area canvas.
+model DiningTable {
+  id        String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String         @map("tenant_id") @db.Uuid
+  outletId  String         @map("outlet_id") @db.Uuid
+  areaId    String         @map("area_id") @db.Uuid
+  label     String
+  seats     Int            @default(4)
+  shape     String         @default("square") // square | round | rect
+  x         Int            @default(0)
+  y         Int            @default(0)
+  w         Int            @default(2)
+  h         Int            @default(2)
+  status    CatalogStatus  @default(active)
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  outlet    Outlet         @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  area      DiningArea     @relation(fields: [tenantId, areaId], references: [tenantId, id])
+  sessions  TableSession[]
+
+  @@unique([tenantId, id])
+  @@unique([outletId, label])
+  @@map("dining_tables")
+}
+
+/// Guests seated at a table, from opening to closing. At most one open session per table
+/// (partial unique index in SQL): two devices opening the same table at once cannot both win.
+model TableSession {
+  id         String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String      @map("tenant_id") @db.Uuid
+  outletId   String      @map("outlet_id") @db.Uuid
+  tableId    String      @map("table_id") @db.Uuid
+  guestCount Int         @default(1) @map("guest_count")
+  note       String?
+  openedBy   String      @map("opened_by") @db.Uuid
+  openedAt   DateTime    @default(now()) @map("opened_at") @db.Timestamptz(3)
+  closedAt   DateTime?   @map("closed_at") @db.Timestamptz(3)
+  closedBy   String?     @map("closed_by") @db.Uuid
+  mergedInto String?     @map("merged_into") @db.Uuid
+  table      DiningTable @relation(fields: [tenantId, tableId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([outletId, closedAt])
+  @@map("table_sessions")
+}
+
+model Reservation {
+  id           String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String            @map("tenant_id") @db.Uuid
+  outletId     String            @map("outlet_id") @db.Uuid
+  tableId      String?           @map("table_id") @db.Uuid
+  customerName String            @map("customer_name")
+  phone        String?
+  partySize    Int               @map("party_size")
+  startsAt     DateTime          @map("starts_at") @db.Timestamptz(3)
+  endsAt       DateTime          @map("ends_at") @db.Timestamptz(3)
+  status       ReservationStatus @default(booked)
+  note         String?
+  sessionId    String?           @map("session_id") @db.Uuid
+  createdBy    String            @map("created_by") @db.Uuid
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@index([outletId, startsAt])
+  @@map("reservations")
 }

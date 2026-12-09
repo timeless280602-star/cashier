@@ -20,6 +20,10 @@ import { MenuService } from './modules/catalog/menu.service';
 import { MediaController } from './modules/media/media.controller';
 import { ApprovalService } from './modules/sales/approval.service';
 import { GatewayController, GatewayService } from './modules/sales/gateway.service';
+import { BillsService } from './modules/operations/bills.service';
+import { FloorService } from './modules/operations/floor.service';
+import { KitchenService } from './modules/operations/kitchen.service';
+import { OperationsController } from './modules/operations/operations.controller';
 import { SalesController } from './modules/sales/sales.controller';
 import { SalesService } from './modules/sales/sales.service';
 import { WebhooksController } from './modules/sales/webhooks.controller';
@@ -29,6 +33,7 @@ import { WebhooksController } from './modules/sales/webhooks.controller';
   controllers: [
     HealthController,
     GatewayController,
+    OperationsController,
     AuthController,
     TenantController,
     MembersController,
@@ -47,8 +52,11 @@ import { WebhooksController } from './modules/sales/webhooks.controller';
     MenuService,
     ApprovalService,
     GatewayService,
+    KitchenService,
+    FloorService,
+    BillsService,
     SalesService,
-    { provide: APP_GUARD, useClass: AuthGuard },
+    { provide: APP_GUARD, useExisting: AuthGuard },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
   ],
 })

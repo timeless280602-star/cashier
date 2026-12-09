@@ -16,7 +16,9 @@ import type { TenantAuth } from '../../common/auth-context';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../../common/errors';
 import { toNum } from '../../common/money';
 import { DbService } from '../../infra/db.service';
+import { RealtimeService } from '../../infra/realtime.service';
 import { AuditService } from '../audit/audit.service';
+import { KitchenService } from '../operations/kitchen.service';
 import { MenuService } from '../catalog/menu.service';
 import { ApprovalService, type Approver } from './approval.service';
 import { GatewayService } from './gateway.service';
@@ -50,7 +52,14 @@ export class SalesService {
     private readonly menu: MenuService,
     private readonly approval: ApprovalService,
     private readonly gateway: GatewayService,
+    private readonly kitchen: KitchenService,
+    private readonly rt: RealtimeService,
   ) {}
+
+  /** Every order change refreshes the POS order lists, the KDS and the floor plan of its outlet. */
+  changed(tx: Tx, tenantId: string, outletId: string, orderId: string) {
+    this.rt.emitAfter(tx, tenantId, outletId, ['orders', 'kds', 'floor'], { orderId });
+  }
 
   // ================================================================ orders
 
@@ -68,6 +77,14 @@ export class SalesService {
 
         const outlet = await tx.outlet.findUnique({ where: { id: outletId } });
         if (!outlet || outlet.status !== 'active') throw badRequest('INVALID_OUTLET', 'Outlet tidak aktif');
+        let table: { id: string; label: string; sessionId: string } | null = null;
+        if (input.tableSessionId) {
+          if (input.type !== 'dine_in') throw badRequest('TABLE_NEEDS_DINE_IN', 'Pesanan meja harus dine-in');
+          const ses = await tx.tableSession.findUnique({ where: { id: input.tableSessionId }, include: { table: { select: { id: true, label: true } } } });
+          if (!ses || ses.outletId !== outletId) throw notFound('Meja');
+          if (ses.closedAt) throw conflict('TABLE_CLOSED', 'Meja ini sudah ditutup');
+          table = { id: ses.table.id, label: ses.table.label, sessionId: ses.id };
+        }
         const settings = await this.menu.settings(tx, outletId);
         const products = new Map((await this.menu.products(tx, outletId, [...new Set(input.lines.map((l) => l.productId))])).map((p) => [p.id, p]));
 
@@ -100,13 +117,7 @@ export class SalesService {
             posTotal: input.expectedTotal,
           });
 
-        const bdate = businessDate(outlet.timezone);
-        const [{ last_no }] = await tx.$queryRaw<{ last_no: number }[]>`
-          INSERT INTO order_counters (tenant_id, outlet_id, business_date, last_no)
-          VALUES (${auth.tenant.id}::uuid, ${outletId}::uuid, ${bdate}::date, 1)
-          ON CONFLICT (outlet_id, business_date) DO UPDATE SET last_no = order_counters.last_no + 1
-          RETURNING last_no`;
-        const code = await this.newCode(tx, outletId);
+        const { bdate, number: last_no, code } = await this.allocate(tx, auth.tenant.id, outletId, outlet.timezone);
         const now = new Date();
 
         const order = await tx.order.create({
@@ -120,7 +131,9 @@ export class SalesService {
             number: last_no!,
             code,
             type: input.type,
-            tableLabel: input.type === 'dine_in' ? (input.tableLabel ?? null) : null,
+            tableLabel: table ? table.label : input.type === 'dine_in' ? (input.tableLabel ?? null) : null,
+            tableId: table?.id ?? null,
+            tableSessionId: table?.sessionId ?? null,
             customerName: input.customerName ?? null,
             note: input.note ?? null,
             sentToKitchenAt: settings.kitchenTrigger === 'on_create' ? now : null,
@@ -182,6 +195,11 @@ export class SalesService {
           ip: meta.ip,
         });
         await this.outbox(tx, auth.tenant.id, 'order.created', order.id, { outletId, total: priced.total });
+        this.changed(tx, auth.tenant.id, outletId, order.id);
+        if (order.sentToKitchenAt) {
+          await this.kitchen.route(tx, order.id);
+          return this.orderOut(await this.reload(tx, order.id));
+        }
         return this.orderOut(order);
       });
     } catch (e) {
@@ -199,6 +217,17 @@ export class SalesService {
   private replayOrder(o: OrderFull, outletId: string) {
     if (o.outletId !== outletId) throw conflict('CLIENT_REF_REUSED', 'Referensi pesanan sudah dipakai di outlet lain');
     return { ...this.orderOut(o), replayed: true };
+  }
+
+  /** Next order number of the outlet's business day and a fresh unguessable code. */
+  async allocate(tx: Tx, tenantId: string, outletId: string, timezone: string) {
+    const bdate = businessDate(timezone);
+    const [{ last_no }] = await tx.$queryRaw<{ last_no: number }[]>`
+      INSERT INTO order_counters (tenant_id, outlet_id, business_date, last_no)
+      VALUES (${tenantId}::uuid, ${outletId}::uuid, ${bdate}::date, 1)
+      ON CONFLICT (outlet_id, business_date) DO UPDATE SET last_no = order_counters.last_no + 1
+      RETURNING last_no`;
+    return { bdate, number: last_no!, code: await this.newCode(tx, outletId) };
   }
 
   private async newCode(tx: Tx, outletId: string): Promise<string> {
@@ -287,6 +316,8 @@ export class SalesService {
       const approvedBy = await this.approval.require(tx, auth, 'sales.void', o.outletId, approver);
       await tx.payment.updateMany({ where: { orderId: id, status: 'pending' }, data: { status: 'expired' } });
       await tx.order.update({ where: { id }, data: { fulfillmentStatus: 'cancelled', cancelledAt: new Date(), cancelReason: reason, cancelledBy: approvedBy } });
+      await tx.orderItem.updateMany({ where: { orderId: id }, data: { status: 'cancelled' } });
+      this.changed(tx, auth.tenant.id, o.outletId, id);
       await this.audit.log(tx, {
         tenantId: auth.tenant.id,
         actorUserId: auth.user.id,
@@ -308,8 +339,16 @@ export class SalesService {
       if (o.fulfillmentStatus === to) return this.orderOut(await this.reload(tx, id));
       if (!canAdvanceFulfillment(o.fulfillmentStatus, to)) throw conflict('INVALID_TRANSITION', 'Status pesanan tidak bisa diubah ke tahap itu');
       if (!o.sentToKitchenAt) throw conflict('NOT_SENT_TO_KITCHEN', 'Pesanan masuk antrean dapur setelah lunas');
-      await tx.order.update({ where: { id }, data: { fulfillmentStatus: to } });
+      // the order-level button (POS without a KDS) moves every live item along with it
+      const now = new Date();
+      if (to === 'preparing') await tx.orderItem.updateMany({ where: { orderId: id, status: 'pending' }, data: { status: 'preparing', startedAt: now } });
+      if (to === 'ready') {
+        await tx.orderItem.updateMany({ where: { orderId: id, status: 'pending' }, data: { startedAt: now } });
+        await tx.orderItem.updateMany({ where: { orderId: id, status: { in: ['pending', 'preparing'] } }, data: { status: 'ready', readyAt: now } });
+      }
+      await tx.order.update({ where: { id }, data: { fulfillmentStatus: to, ...(to === 'completed' ? { completedAt: now } : {}) } });
       await this.audit.log(tx, { tenantId: auth.tenant.id, actorUserId: auth.user.id, deviceId: auth.device?.id, action: `order.${to}`, entityType: 'order', entityId: id, ip: meta.ip });
+      this.changed(tx, auth.tenant.id, o.outletId, id);
       await this.outbox(tx, auth.tenant.id, 'order.fulfillment_changed', id, { from: o.fulfillmentStatus, to });
       return this.orderOut(await this.reload(tx, id));
     });
@@ -454,6 +493,8 @@ export class SalesService {
       if (cur.status !== 'pending') return this.paymentOut(cur);
       const upd = await tx.payment.update({ where: { id }, data: { status: 'expired' } });
       await this.audit.log(tx, { tenantId: auth.tenant.id, actorUserId: auth.user.id, deviceId: auth.device?.id, action: 'payment.cancelled', entityType: 'order', entityId: p.orderId, data: { paymentId: id }, ip: meta.ip });
+      const ord = await tx.order.findUniqueOrThrow({ where: { id: p.orderId }, select: { outletId: true } });
+      this.changed(tx, auth.tenant.id, ord.outletId, p.orderId);
       return this.paymentOut(upd);
     });
   }
@@ -562,7 +603,9 @@ export class SalesService {
           ip: meta.ip,
         });
         await this.outbox(tx, auth.tenant.id, 'order.refunded', orderId, { amount: body.amount, status });
-        return { order: this.orderOut(await this.reload(tx, orderId)) };
+        const after = await this.reload(tx, orderId);
+        this.changed(tx, auth.tenant.id, after.outletId, orderId);
+        return { order: this.orderOut(after) };
       });
     } catch (e) {
       if (isUniqueViolation(e) && (await replay())) return { order: await this.getOrder(auth, orderId), replayed: true };
@@ -579,16 +622,18 @@ export class SalesService {
   }
 
   /** Adds money to the order and moves it to the kitchen queue when it becomes fully paid. */
-  private async applyPayment(tx: Tx, o: { id: string; tenantId: string; total: bigint; paidTotal: bigint; sentToKitchenAt: Date | null; pricing: unknown }, amount: number) {
+  private async applyPayment(tx: Tx, o: { id: string; tenantId: string; outletId: string; total: bigint; paidTotal: bigint; sentToKitchenAt: Date | null; pricing: unknown }, amount: number) {
     const paid = toNum(o.paidTotal) + amount;
     const status = derivePaymentStatus(toNum(o.total), paid, 0);
     const trigger = (o.pricing as { kitchenTrigger?: string } | null)?.kitchenTrigger ?? 'on_paid';
     const toKitchen = status === 'paid' && !o.sentToKitchenAt && trigger === 'on_paid';
     await tx.order.update({ where: { id: o.id }, data: { paidTotal: BigInt(paid), paymentStatus: status, ...(toKitchen ? { sentToKitchenAt: new Date() } : {}) } });
+    if (toKitchen) await this.kitchen.route(tx, o.id);
+    this.changed(tx, o.tenantId, o.outletId, o.id);
     if (status === 'paid') await this.outbox(tx, o.tenantId, 'order.paid', o.id, { total: toNum(o.total) });
   }
 
-  private async lockOrder(tx: Tx, auth: TenantAuth, id: string) {
+  async lockOrder(tx: Tx, auth: TenantAuth, id: string) {
     await tx.$queryRaw`SELECT id FROM orders WHERE id = ${id}::uuid FOR UPDATE`;
     const o = await tx.order.findUnique({ where: { id } });
     if (!o || !this.inScope(auth, o.outletId)) throw notFound('Pesanan');
@@ -601,7 +646,7 @@ export class SalesService {
     return o;
   }
 
-  private reload(tx: Tx, id: string) {
+  reload(tx: Tx, id: string) {
     return tx.order.findUniqueOrThrow({ where: { id }, include: ORDER_INCLUDE });
   }
 
@@ -610,7 +655,7 @@ export class SalesService {
     return auth.tenant.allOutlets || auth.tenant.outletIds.includes(outletId);
   }
 
-  private outbox(tx: Tx, tenantId: string, type: string, aggregateId: string, payload: Prisma.InputJsonValue) {
+  outbox(tx: Tx, tenantId: string, type: string, aggregateId: string, payload: Prisma.InputJsonValue) {
     return tx.outboxEvent.create({ data: { tenantId, type, aggregateId, payload } });
   }
 
@@ -640,6 +685,8 @@ export class SalesService {
       businessDate: o.businessDate.toISOString().slice(0, 10),
       type: o.type,
       tableLabel: o.tableLabel,
+      tableId: o.tableId,
+      tableSessionId: o.tableSessionId,
       customerName: o.customerName,
       note: o.note,
       paymentStatus: o.paymentStatus,
@@ -658,10 +705,13 @@ export class SalesService {
       refundedTotal: toNum(o.refundedTotal),
       due: Math.max(0, toNum(o.total) - toNum(o.paidTotal)),
       pricing: o.pricing,
+      completedAt: o.completedAt,
       cancelledAt: o.cancelledAt,
       cancelReason: o.cancelReason,
       createdAt: o.createdAt,
       items: o.items.map((i) => ({
+        status: i.status,
+        stationId: i.stationId,
         id: i.id,
         productId: i.productId,
         name: i.name,

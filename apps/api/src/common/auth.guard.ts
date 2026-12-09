@@ -24,6 +24,7 @@ export const DEVICE_PERMISSIONS = [
   'sales.discount',
   'sales.void',
   'sales.refund',
+  'reservations.manage',
 ];
 const TOUCH_EVERY_MS = 5 * 60_000;
 
@@ -42,7 +43,7 @@ export class AuthGuard implements CanActivate {
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest<AuthedRequest>();
     const isPublic = this.meta<boolean>(IS_PUBLIC, ctx);
-    const loaded = await this.load(req);
+    const loaded = await this.resolve(req.cookies);
     if (loaded.auth) req.auth = loaded.auth;
     if (isPublic) return true;
 
@@ -67,8 +68,9 @@ export class AuthGuard implements CanActivate {
     return true;
   }
 
-  private async load(req: AuthedRequest): Promise<{ auth?: AuthContext; tenantSuspended?: boolean }> {
-    const token = req.cookies?.[SESSION_COOKIE];
+  /** Resolves the session cookie (also used by the realtime socket handshake). */
+  async resolve(cookies: Record<string, string> | undefined): Promise<{ auth?: AuthContext; tenantSuspended?: boolean }> {
+    const token = cookies?.[SESSION_COOKIE];
     if (typeof token !== 'string' || token.length < 20 || token.length > 200) return {};
     const session = await this.db.system.session.findUnique({
       where: { tokenHash: sha256(token) },
@@ -110,7 +112,7 @@ export class AuthGuard implements CanActivate {
       permissions = permissions.filter((p) => DEVICE_PERMISSIONS.includes(p));
       allOutlets = false;
       outletIds = [device.outletId];
-      auth.device = { id: device.id, outletId: device.outletId };
+      auth.device = { id: device.id, outletId: device.outletId, type: device.type, stationId: device.stationId };
     }
     auth.tenant = {
       id: m.tenantId,

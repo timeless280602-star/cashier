@@ -94,6 +94,8 @@ export const orderCreateSchema = z
   .object({
     clientRef: uuid,
     outletId: uuid.optional(), // required for back-office sessions; a POS device implies its outlet
+    /** dine-in at an open table: the order joins that table's bill */
+    tableSessionId: uuid.optional(),
     type: z.enum(ORDER_TYPE_VALUES),
     tableLabel: z.string().trim().max(20).nullable().optional(),
     customerName: z.string().trim().max(80).nullable().optional(),

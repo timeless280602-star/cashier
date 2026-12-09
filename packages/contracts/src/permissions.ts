@@ -20,6 +20,8 @@ export const PERMISSIONS = {
   'sales.refund': 'Setujui refund',
   'sales.settings': 'Atur pajak, service, dan alur pesanan outlet',
   'payments.settings': 'Pilih payment gateway dan simpan kredensialnya',
+  'floor.manage': 'Kelola stasiun dapur, area, meja, dan denah',
+  'reservations.manage': 'Catat dan ubah reservasi',
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -55,13 +57,15 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       'sales.void',
       'sales.refund',
       'sales.settings',
+      'floor.manage',
+      'reservations.manage',
     ],
     allOutletsByDefault: false,
   },
-  { key: 'cashier', name: 'Cashier', permissions: ['pos.access', 'catalog.availability'], allOutletsByDefault: false },
+  { key: 'cashier', name: 'Cashier', permissions: ['pos.access', 'catalog.availability', 'reservations.manage'], allOutletsByDefault: false },
   { key: 'barista', name: 'Barista', permissions: ['kds.access', 'catalog.availability'], allOutletsByDefault: false },
   { key: 'kitchen_staff', name: 'Kitchen Staff', permissions: ['kds.access', 'catalog.availability'], allOutletsByDefault: false },
-  { key: 'waiter', name: 'Waiter', permissions: ['pos.access'], allOutletsByDefault: false },
+  { key: 'waiter', name: 'Waiter', permissions: ['pos.access', 'reservations.manage'], allOutletsByDefault: false },
   { key: 'inventory_staff', name: 'Inventory Staff', permissions: [], allOutletsByDefault: false },
   { key: 'finance_staff', name: 'Finance Staff', permissions: ['sales.read'], allOutletsByDefault: true },
   { key: 'auditor', name: 'Auditor', permissions: ['member.read', 'audit.read', 'sales.read'], allOutletsByDefault: true },
