@@ -152,6 +152,8 @@ export class AuthService {
         brandColor: t.brandColor,
         plan: { code: t.plan.code, name: t.plan.name },
         role: { key: auth.tenant.roleKey },
+        // Phase 8: the till stamps offline sales with who was signed in
+        membershipId: auth.tenant.membershipId,
         permissions: auth.tenant.permissions,
         allOutlets: auth.tenant.allOutlets,
         outlets,

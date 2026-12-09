@@ -87,6 +87,10 @@ export const salesSettingsSchema = z
     selfOrderTakeaway: z.boolean(),
     /** Phase 6: guests may pay a self-order from their phone (needs the business's payment gateway) */
     selfOrderPayOnline: z.boolean(),
+    /** Phase 8: the till may take cash while offline and sync later */
+    offlineCashEnabled: z.boolean(),
+    /** offline sales arriving later than this are flagged as stale */
+    offlineMaxHours: z.number().int().min(1).max(720),
   })
   .partial()
   .strict();
@@ -175,6 +179,8 @@ export const orderListQuerySchema = z.object({
   fulfillmentStatus: z.enum(['pending', 'preparing', 'ready', 'completed', 'cancelled']).optional(),
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  /** Phase 8: offline sales only (synced), or only those flagged and not yet reviewed (flagged) */
+  offline: z.enum(['synced', 'flagged']).optional(),
 });
 
 // ---------------------------------------------------------------- payment gateway (per tenant)

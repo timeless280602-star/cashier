@@ -19,6 +19,7 @@ export const PERMISSIONS = {
   'sales.void': 'Batalkan pesanan yang belum dibayar',
   'sales.refund': 'Setujui refund',
   'sales.settings': 'Atur pajak, service, dan alur pesanan outlet',
+  'sales.review': 'Tinjau transaksi offline yang ditandai',
   'payments.settings': 'Pilih payment gateway dan simpan kredensialnya',
   'floor.manage': 'Kelola stasiun dapur, area, meja, dan denah',
   'reservations.manage': 'Catat dan ubah reservasi',
@@ -79,6 +80,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       'sales.void',
       'sales.refund',
       'sales.settings',
+      'sales.review',
       'floor.manage',
       'reservations.manage',
       'inventory.read',
@@ -122,7 +124,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
   {
     key: 'finance_staff',
     name: 'Finance Staff',
-    permissions: ['sales.read', 'inventory.read', 'purchasing.read', 'finance.read', 'finance.expense', 'finance.manage', 'insight.read', 'data.export'],
+    permissions: ['sales.read', 'sales.review', 'inventory.read', 'purchasing.read', 'finance.read', 'finance.expense', 'finance.manage', 'insight.read', 'data.export'],
     allOutletsByDefault: true,
   },
   {

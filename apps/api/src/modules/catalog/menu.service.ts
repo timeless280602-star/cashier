@@ -13,6 +13,9 @@ export interface OutletSettings extends PricingSettings {
   selfOrderExpiryMin: number;
   selfOrderTakeaway: boolean;
   selfOrderPayOnline: boolean;
+  /** Phase 8: cash sales while offline, synced later */
+  offlineCashEnabled: boolean;
+  offlineMaxHours: number;
   /** true while the outlet still runs on defaults nobody has confirmed */
   isDefault: boolean;
 }
@@ -30,13 +33,14 @@ export interface MenuProduct {
 }
 
 export const SELF_ORDER_DEFAULTS = { selfOrderEnabled: false, selfOrderExpiryMin: 15, selfOrderTakeaway: true, selfOrderPayOnline: false };
+export const OFFLINE_DEFAULTS = { offlineCashEnabled: true, offlineMaxHours: 72 };
 
 @Injectable()
 export class MenuService {
   async settings(tx: Tx, outletId: string): Promise<OutletSettings> {
     const s = await tx.outletSalesSettings.findUnique({ where: { outletId } });
     if (!s)
-      return { ...DEFAULT_PRICING_SETTINGS, kitchenTrigger: 'on_paid', stockTrigger: 'on_paid', receiptHeader: null, receiptFooter: null, ...SELF_ORDER_DEFAULTS, isDefault: true };
+      return { ...DEFAULT_PRICING_SETTINGS, kitchenTrigger: 'on_paid', stockTrigger: 'on_paid', receiptHeader: null, receiptFooter: null, ...SELF_ORDER_DEFAULTS, ...OFFLINE_DEFAULTS, isDefault: true };
     return {
       taxEnabled: s.taxEnabled,
       taxName: s.taxName,
@@ -53,6 +57,8 @@ export class MenuService {
       selfOrderExpiryMin: s.selfOrderExpiryMin,
       selfOrderTakeaway: s.selfOrderTakeaway,
       selfOrderPayOnline: s.selfOrderPayOnline,
+      offlineCashEnabled: s.offlineCashEnabled,
+      offlineMaxHours: s.offlineMaxHours,
       isDefault: false,
     };
   }

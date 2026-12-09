@@ -479,6 +479,10 @@ model OutletSalesSettings {
   selfOrderTakeaway  Boolean        @default(true) @map("self_order_takeaway")
   /// Phase 6: guests may pay a self-order from their phone through the business's payment gateway
   selfOrderPayOnline Boolean        @default(false) @map("self_order_pay_online")
+  /// Phase 8: the till may take cash while offline and sync later
+  offlineCashEnabled Boolean        @default(true) @map("offline_cash_enabled")
+  /// offline sales older than this when they arrive are flagged as stale
+  offlineMaxHours    Int            @default(72) @map("offline_max_hours")
   updatedAt          DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
   outlet             Outlet         @relation(fields: [tenantId, outletId], references: [tenantId, id], onDelete: Cascade)
 
@@ -545,6 +549,15 @@ model Order {
   cancelledAt        DateTime?         @map("cancelled_at") @db.Timestamptz(3)
   cancelReason       String?           @map("cancel_reason")
   cancelledBy        String?           @map("cancelled_by") @db.Uuid
+  /// Phase 8: a cash sale made while the till was offline: the receipt number the device printed
+  offlineRef         String?           @map("offline_ref")
+  /// when the device's queue delivered it (created_at stays the moment of the sale)
+  syncedAt           DateTime?         @map("synced_at") @db.Timestamptz(3)
+  /// what the server would have refused live (price changed, sold out, stale, ...): recorded, flagged for review
+  syncFlags          String[]          @default([]) @map("sync_flags")
+  syncInfo           Json?             @map("sync_info")
+  syncReviewedAt     DateTime?         @map("sync_reviewed_at") @db.Timestamptz(3)
+  syncReviewedBy     String?           @map("sync_reviewed_by") @db.Uuid
   createdAt          DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
   tenant             Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)

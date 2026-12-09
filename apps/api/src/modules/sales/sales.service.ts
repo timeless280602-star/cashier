@@ -13,8 +13,10 @@ import {
   resolveSelection,
   settleCash,
   type FulfillmentStatus,
+  type PricedLine,
   type PromoChannel,
   type RewardApply,
+  type SelectedModifier,
 } from '@tenant-os/domain';
 import type { TenantAuth } from '../../common/auth-context';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../../common/errors';
@@ -65,6 +67,14 @@ export interface PromoInput {
   reward: { id: string; name: string; kind: 'amount' | 'free_item'; value: bigint; productId: string | null } | null;
 }
 type Priced = Awaited<ReturnType<SalesService['priceCart']>>;
+
+/** What an order line is written from: the product, what the till sent, and the options chosen. */
+export interface ItemSource {
+  p: { id: string; name: string; sku: string; price: number };
+  l: { productId: string; qty: number; note?: string | null; discount?: OrderCreateInput['lines'][number]['discount'] | null };
+  sel: { unitPrice: number; modifiers: SelectedModifier[] };
+}
+type ItemInput = { lines: ItemSource[]; priced: { lines: PricedLine[] } };
 
 export interface ActorMeta {
   ip?: string;
@@ -211,8 +221,8 @@ export class SalesService {
   }
 
   /** Next order number of the outlet's business day and a fresh unguessable code. */
-  async allocate(tx: Tx, tenantId: string, outletId: string, timezone: string) {
-    const bdate = businessDate(timezone);
+  async allocate(tx: Tx, tenantId: string, outletId: string, timezone: string, at?: Date) {
+    const bdate = businessDate(timezone, at);
     const [{ last_no }] = await tx.$queryRaw<{ last_no: number }[]>`
       INSERT INTO order_counters (tenant_id, outlet_id, business_date, last_no)
       VALUES (${tenantId}::uuid, ${outletId}::uuid, ${bdate}::date, 1)
@@ -251,7 +261,7 @@ export class SalesService {
 
   async listOrders(
     auth: TenantAuth,
-    q: { page: number; pageSize: number; outletId?: string; q?: string; paymentStatus?: string; fulfillmentStatus?: string; from?: string; to?: string },
+    q: { page: number; pageSize: number; outletId?: string; q?: string; paymentStatus?: string; fulfillmentStatus?: string; from?: string; to?: string; offline?: 'synced' | 'flagged' },
     opts: { todayOnly?: boolean } = {},
   ) {
     const scope = auth.device ? [auth.device.outletId] : auth.tenant.allOutlets ? null : auth.tenant.outletIds;
@@ -270,14 +280,28 @@ export class SalesService {
       const search = term
         ? /^\d{1,6}$/.test(term)
           ? { OR: [{ number: Number(term) }, { code: term.toUpperCase() }] }
-          : { OR: [{ code: term.toUpperCase() }, { customerName: { contains: term, mode: 'insensitive' as const } }] }
+          : {
+              OR: [
+                { code: term.toUpperCase() },
+                // the number on an offline receipt (K7QF-0012)
+                ...(/^[A-Za-z0-9]{2,8}-\d{1,8}$/.test(term) ? [{ offlineRef: term.toUpperCase() }] : []),
+                { customerName: { contains: term, mode: 'insensitive' as const } },
+              ],
+            }
         : {};
+      const offline =
+        q.offline === 'flagged'
+          ? { syncReviewedAt: null, NOT: { syncFlags: { isEmpty: true } } }
+          : q.offline === 'synced'
+            ? { syncedAt: { not: null } }
+            : {};
       const where = {
         ...outletFilter,
         ...dateFilter,
         ...search,
         ...(q.paymentStatus ? { paymentStatus: q.paymentStatus as any } : {}),
         ...(q.fulfillmentStatus ? { fulfillmentStatus: q.fulfillmentStatus as any } : {}),
+        ...offline,
       };
       const [total, rows] = await Promise.all([
         tx.order.count({ where }),
@@ -310,6 +334,9 @@ export class SalesService {
           refundedTotal: toNum(o.refundedTotal),
           itemSummary: o.items.map((i) => `${i.qty}× ${i.name}`).join(', '),
           createdAt: o.createdAt,
+          offlineRef: o.offlineRef,
+          syncFlags: o.syncFlags,
+          syncReviewed: !!o.syncReviewedAt,
         })),
       };
     });
@@ -769,7 +796,7 @@ export class SalesService {
   }
 
   /** Order lines with the recipe in force right now and its estimated cost of goods (Phase 4). */
-  async orderItems(tx: Tx, tenantId: string, outletId: string, type: OrderCreateInput['type'], p: Pick<Priced, 'lines' | 'priced'>) {
+  async orderItems(tx: Tx, tenantId: string, outletId: string, type: OrderCreateInput['type'], p: ItemInput) {
     const snaps = await this.recipes.snapshot(
       tx,
       tenantId,
@@ -788,7 +815,7 @@ export class SalesService {
     });
   }
 
-  itemRows({ lines, priced }: Pick<Priced, 'lines' | 'priced'>) {
+  itemRows({ lines, priced }: ItemInput) {
     return lines.map(({ p, l, sel }, i) => {
       const pl = priced.lines[i]!;
       return {
@@ -830,7 +857,7 @@ export class SalesService {
    * Adds money to the order and moves it to the kitchen queue when it becomes fully paid. Outlets that
    * take stock on payment (coffee bar without a KDS) take the ingredients out here, in the same transaction.
    */
-  private async applyPayment(tx: Tx, o: { id: string; tenantId: string; outletId: string; total: bigint; paidTotal: bigint; sentToKitchenAt: Date | null; pricing: unknown }, amount: number, userId?: string | null) {
+  async applyPayment(tx: Tx, o: { id: string; tenantId: string; outletId: string; total: bigint; paidTotal: bigint; sentToKitchenAt: Date | null; pricing: unknown }, amount: number, userId?: string | null) {
     const paid = toNum(o.paidTotal) + amount;
     const status = derivePaymentStatus(toNum(o.total), paid, 0);
     const snap = (o.pricing as { kitchenTrigger?: string; stockTrigger?: string } | null) ?? {};
@@ -939,6 +966,10 @@ export class SalesService {
       cancelledAt: o.cancelledAt,
       cancelReason: o.cancelReason,
       createdAt: o.createdAt,
+      // Phase 8: a cash sale the till made offline and sent later
+      offline: o.syncedAt
+        ? { ref: o.offlineRef, syncedAt: o.syncedAt, flags: o.syncFlags, info: o.syncInfo, reviewedAt: o.syncReviewedAt, reviewedBy: o.syncReviewedBy }
+        : null,
       items: o.items.map((i) => ({
         status: i.status,
         stationId: i.stationId,
