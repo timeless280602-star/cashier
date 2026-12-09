@@ -41,6 +41,11 @@ import { FinancePoster, Journals } from './modules/finance/journal.service';
 import { PayablesService } from './modules/finance/payables.service';
 import { PurchasingService } from './modules/finance/purchasing.service';
 import { ReportsService } from './modules/finance/reports.service';
+import { CustomersController, PromotionsController, ReviewsController } from './modules/customers/customers.controller';
+import { CustomersService } from './modules/customers/customers.service';
+import { LoyaltyService } from './modules/customers/loyalty.service';
+import { PromotionService } from './modules/customers/promotions.service';
+import { ReviewsService } from './modules/customers/reviews.service';
 
 @Module({
   imports: [InfraModule],
@@ -64,6 +69,9 @@ import { ReportsService } from './modules/finance/reports.service';
     RecipesController,
     PurchasingController,
     FinanceController,
+    CustomersController,
+    PromotionsController,
+    ReviewsController,
   ],
   providers: [
     AuthService,
@@ -88,6 +96,10 @@ import { ReportsService } from './modules/finance/reports.service';
     PurchasingService,
     FinanceService,
     ReportsService,
+    PromotionService,
+    LoyaltyService,
+    ReviewsService,
+    CustomersService,
     { provide: APP_GUARD, useExisting: AuthGuard },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
   ],

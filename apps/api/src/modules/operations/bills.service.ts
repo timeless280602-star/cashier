@@ -46,6 +46,8 @@ export class BillsService {
           type: o.type as OrderType,
           discount: o.orderDiscountType ? { type: o.orderDiscountType as 'percent' | 'amount', value: toNum(o.orderDiscountValue) } : null,
           lines: o.items.map((i) => ({ unitPrice: toNum(i.unitPrice), qty: i.qty, discount: i.discountType ? { type: i.discountType as 'percent' | 'amount', value: toNum(i.discountValue) } : null })),
+          // promotions, voucher and reward stay with the lines they were given to
+          fixedPromo: o.items.map((i) => toNum(i.promoDiscount)),
         },
         settings,
       );
@@ -57,7 +59,17 @@ export class BillsService {
       const l = priced.lines[idx]!;
       await tx.orderItem.update({
         where: { id: i.id },
-        data: { position: idx, gross: BigInt(l.gross), itemDiscount: BigInt(l.itemDiscount), orderDiscount: BigInt(l.orderDiscount), net: BigInt(l.net), service: BigInt(l.service), tax: BigInt(l.tax), total: BigInt(l.total) },
+        data: {
+          position: idx,
+          gross: BigInt(l.gross),
+          itemDiscount: BigInt(l.itemDiscount),
+          promoDiscount: BigInt(l.promoDiscount),
+          orderDiscount: BigInt(l.orderDiscount),
+          net: BigInt(l.net),
+          service: BigInt(l.service),
+          tax: BigInt(l.tax),
+          total: BigInt(l.total),
+        },
       });
     }
     await tx.order.update({
@@ -66,6 +78,7 @@ export class BillsService {
         gross: BigInt(priced.gross),
         itemDiscount: BigInt(priced.itemDiscount),
         subtotal: BigInt(priced.subtotal),
+        promoDiscount: BigInt(priced.promoDiscount),
         orderDiscount: BigInt(priced.orderDiscount),
         net: BigInt(priced.net),
         service: BigInt(priced.service),
@@ -102,7 +115,7 @@ export class BillsService {
 
       const outlet = await tx.outlet.findUniqueOrThrow({ where: { id: o.outletId } });
       const { bdate, number, code } = await this.sales.allocate(tx, auth.tenant.id, o.outletId, outlet.timezone);
-      const zero = { gross: 0n, itemDiscount: 0n, subtotal: 0n, orderDiscount: 0n, net: 0n, service: 0n, tax: 0n, total: 0n };
+      const zero = { gross: 0n, itemDiscount: 0n, subtotal: 0n, promoDiscount: 0n, orderDiscount: 0n, net: 0n, service: 0n, tax: 0n, total: 0n };
       const n = await tx.order.create({
         data: {
           tenantId: auth.tenant.id,
@@ -143,7 +156,19 @@ export class BillsService {
         const part = (v: bigint | null, n: number) => (v === null ? null : (v * BigInt(n)) / BigInt(it.qty));
         await tx.orderItem.update({
           where: { id: it.id },
-          data: { qty: keep, gross: g(keep), itemDiscount: 0n, orderDiscount: 0n, net: g(keep), service: 0n, tax: 0n, total: g(keep), costEstimate: part(it.costEstimate, keep), cost: part(it.cost, keep) },
+          data: {
+            qty: keep,
+            gross: g(keep),
+            itemDiscount: 0n,
+            promoDiscount: part(it.promoDiscount, keep)!,
+            orderDiscount: 0n,
+            net: g(keep),
+            service: 0n,
+            tax: 0n,
+            total: g(keep),
+            costEstimate: part(it.costEstimate, keep),
+            cost: part(it.cost, keep),
+          },
         });
         await tx.orderItem.create({
           data: {
@@ -162,6 +187,7 @@ export class BillsService {
             discountValue: it.discountType === 'percent' ? it.discountValue : null,
             gross: g(q),
             itemDiscount: 0n,
+            promoDiscount: it.promoDiscount - (it.promoDiscount * BigInt(keep)) / BigInt(it.qty),
             orderDiscount: 0n,
             net: g(q),
             service: 0n,
@@ -209,14 +235,22 @@ export class BillsService {
       for (const id of ids) {
         const s = locked.get(id)!;
         if (s.orderDiscountType) throw conflict('MERGE_DISCOUNT', `Pesanan #${s.number} punya diskon pesanan. Hapus diskonnya dulu.`);
+        // a voucher use or points traded belong to that order: it is paid on its own
+        if (await tx.orderPromotion.findFirst({ where: { orderId: id, OR: [{ voucherId: { not: null } }, { rewardId: { not: null } }] }, select: { id: true } }))
+          throw conflict('MERGE_PROMO', `Pesanan #${s.number} memakai voucher atau tukar poin. Bayar terpisah.`);
         if (s.sentToKitchenAt && (!sentAt || s.sentToKitchenAt < sentAt)) sentAt = s.sentToKitchenAt;
         const its = await tx.orderItem.findMany({ where: { orderId: id }, orderBy: { position: 'asc' } });
         for (const it of its) await tx.orderItem.update({ where: { id: it.id }, data: { orderId: targetId, position: pos++ } });
         await tx.order.update({
           where: { id },
-          data: { gross: 0n, itemDiscount: 0n, subtotal: 0n, orderDiscount: 0n, net: 0n, service: 0n, tax: 0n, total: 0n, fulfillmentStatus: 'cancelled', cancelledAt: new Date(), cancelReason: `Digabung ke #${String(t.number).padStart(4, '0')}`, cancelledBy: auth.user.id },
+          data: { gross: 0n, itemDiscount: 0n, subtotal: 0n, promoDiscount: 0n, orderDiscount: 0n, net: 0n, service: 0n, tax: 0n, total: 0n, fulfillmentStatus: 'cancelled', cancelledAt: new Date(), cancelReason: `Digabung ke #${String(t.number).padStart(4, '0')}`, cancelledBy: auth.user.id },
         });
         await this.sales.outbox(tx, auth.tenant.id, 'order.merged', id, { into: targetId });
+        // the member of a merged bill carries over when the table's bill has none yet
+        if (s.customerId && !t.customerId) {
+          await tx.order.update({ where: { id: targetId }, data: { customerId: s.customerId } });
+          t.customerId = s.customerId;
+        }
       }
       if (sentAt && sentAt !== t.sentToKitchenAt) await tx.order.update({ where: { id: targetId }, data: { sentToKitchenAt: sentAt } });
       await this.reprice(tx, targetId);

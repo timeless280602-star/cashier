@@ -20,6 +20,9 @@ import { ApiZodBody, ZBody } from '../../common/zod';
 import { DbService } from '../../infra/db.service';
 import { AuditService } from '../audit/audit.service';
 import { GatewayService } from '../sales/gateway.service';
+import { LoyaltyService } from '../customers/loyalty.service';
+import { PromotionService } from '../customers/promotions.service';
+import { clockAt } from '@tenant-os/domain';
 import { MenuService } from './menu.service';
 import { RealtimeService } from '../../infra/realtime.service';
 
@@ -34,6 +37,8 @@ export class CatalogController {
     private readonly menu: MenuService,
     private readonly gateway: GatewayService,
     private readonly rt: RealtimeService,
+    private readonly promos: PromotionService,
+    private readonly loyalty: LoyaltyService,
   ) {}
 
   // ------------------------------------------------------------ categories
@@ -307,10 +312,17 @@ export class CatalogController {
     const id = auth.device?.outletId ?? outletId;
     if (!id || !/^[0-9a-f-]{36}$/i.test(id)) throw badRequest('OUTLET_REQUIRED', 'Pilih outlet');
     if (!canAccessOutlet(auth, id)) throw forbidden('Outlet di luar akses Anda');
-    return this.db.tenant(ctx(auth), async (tx) => ({
-      ...(await this.menu.forOutlet(tx, id)),
-      payments: { gateway: this.gateway.summary(await this.gateway.forTenant(tx)) },
-    }));
+    return this.db.tenant(ctx(auth), async (tx) => {
+      const m = await this.menu.forOutlet(tx, id);
+      const loyalty = await this.loyalty.settings(tx);
+      return {
+        ...m,
+        payments: { gateway: this.gateway.summary(await this.gateway.forTenant(tx)) },
+        // Phase 6: the till prices promotions itself (also offline) with the same engine as the server
+        promotions: await this.promos.rulesFor(tx, id, 'pos', clockAt(new Date(), m.outlet.timezone).date),
+        loyalty: { enabled: loyalty.enabled, earnPer: loyalty.earnPer },
+      };
+    });
   }
 
   // ------------------------------------------------------------ helpers

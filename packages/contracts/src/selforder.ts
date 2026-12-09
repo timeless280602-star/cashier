@@ -17,6 +17,26 @@ export const selfOrderCreateSchema = z
     type: z.enum(['dine_in', 'takeaway']),
     customerName: z.string().trim().min(1, 'Isi nama untuk dipanggil').max(60),
     customerPhone: phoneSchema.nullable().optional(),
+    /** Phase 6: keep my number to collect points (consent for the membership, UU PDP); needs customerPhone */
+    joinMember: z.boolean().default(false),
+    /** Phase 6: may the business send me promotions */
+    marketingOptIn: z.boolean().default(false),
+    /** Phase 6: a friend's member code, for a new member */
+    referralCode: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z2-9]{6}$/, 'Kode referral 6 karakter')
+      .nullable()
+      .optional(),
+    /** Phase 6: voucher code */
+    voucherCode: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z0-9-]{3,24}$/, 'Kode voucher 3–24 huruf/angka')
+      .nullable()
+      .optional(),
     note: z.string().trim().max(200).nullable().optional(),
     lines: z
       .array(
@@ -34,11 +54,16 @@ export const selfOrderCreateSchema = z
     /** what the guest saw: the server refuses the order if its own total differs */
     expectedTotal: z.number().int().min(0),
   })
-  .strict();
+  .strict()
+  .refine((o) => !o.joinMember || !!o.customerPhone, { message: 'Isi nomor HP untuk mengumpulkan poin', path: ['customerPhone'] });
 export type SelfOrderCreateInput = z.infer<typeof selfOrderCreateSchema>;
 
 /** A QR point: one per table, or the counter point (no table) for walk-in guests. */
 export const selfOrderPointSchema = z.object({ outletId: uuid, tableId: uuid.nullable() }).strict();
+/** A guest checks a voucher code before ordering. */
+export const guestVoucherSchema = z
+  .object({ code: z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{3,24}$/, 'Kode voucher 3–24 huruf/angka') })
+  .strict();
 export const selfOrderPointsQuerySchema = z.object({ outletId: uuid });
 
 /** POS lookup of an order by the code the guest shows (typed, scanned from the QR, or the full tracking URL). */

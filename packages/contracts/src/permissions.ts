@@ -37,6 +37,11 @@ export const PERMISSIONS = {
   'finance.expense': 'Catat biaya operasional dan kas kecil',
   'finance.manage': 'Kelola akun, bayar tagihan, pindah kas/bank, dan jurnal manual',
   'finance.close': 'Tutup buku periode',
+  'customers.read': 'Lihat pelanggan, poin, dan ulasan',
+  'customers.manage': 'Ubah data pelanggan, sesuaikan poin, dan hapus data pelanggan',
+  'loyalty.manage': 'Atur program poin, tier, hadiah, dan referral',
+  'promotions.manage': 'Kelola promo dan voucher',
+  'reviews.moderate': 'Sembunyikan atau tampilkan ulasan',
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -86,6 +91,9 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       'purchasing.manage',
       'purchasing.approve',
       'finance.expense',
+      'customers.read',
+      'customers.manage',
+      'reviews.moderate',
     ],
     allOutletsByDefault: false,
   },
@@ -116,7 +124,7 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
   {
     key: 'auditor',
     name: 'Auditor',
-    permissions: ['member.read', 'audit.read', 'sales.read', 'inventory.read', 'purchasing.read', 'finance.read'],
+    permissions: ['member.read', 'audit.read', 'sales.read', 'inventory.read', 'purchasing.read', 'finance.read', 'customers.read'],
     allOutletsByDefault: true,
   },
 ];

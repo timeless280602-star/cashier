@@ -501,7 +501,7 @@ export class FinancePoster implements OnApplicationBootstrap, OnApplicationShutd
     const outletId = o.outletId;
     const lines: DraftLine[] = [
       { account: 'SALES', outletId, amount: -Number(o.gross) },
-      { account: 'DISCOUNT', outletId, amount: Number(o.itemDiscount) + Number(o.orderDiscount) },
+      { account: 'DISCOUNT', outletId, amount: Number(o.itemDiscount) + Number(o.promoDiscount) + Number(o.orderDiscount) },
       { account: 'SERVICE', outletId, amount: -Number(o.service) },
       { account: 'TAX', outletId, amount: -Number(o.tax) },
     ];

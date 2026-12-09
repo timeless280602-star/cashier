@@ -29,6 +29,8 @@ const schema = z.object({
   SELF_ORDER_SWEEP_MS: z.coerce.number().int().min(0).default(30_000),
   /** How often the journal poster turns sales, stock movements and refunds into journals; 0 = only on demand (tests). */
   FINANCE_POST_MS: z.coerce.number().int().min(0).default(10_000),
+  /** How often lapsed loyalty points expire and tiers follow the rolling year; 0 = off (tests). */
+  LOYALTY_SWEEP_MS: z.coerce.number().int().min(0).default(3_600_000),
 }).refine((c) => !(c.PAYMENT_ALLOW_MOCK && c.NODE_ENV === 'production'), {
   message: 'PAYMENT_ALLOW_MOCK is not allowed in production',
   path: ['PAYMENT_ALLOW_MOCK'],

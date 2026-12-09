@@ -4,13 +4,17 @@ import type { OrderCreateInput } from '@tenant-os/contracts';
 import { Prisma, type Tx } from '@tenant-os/db';
 import {
   canAdvanceFulfillment,
+  clockAt,
   derivePaymentStatus,
+  maskPhone,
   priceOrder,
   PricingError,
   problemMessage,
   resolveSelection,
   settleCash,
   type FulfillmentStatus,
+  type PromoChannel,
+  type RewardApply,
 } from '@tenant-os/domain';
 import type { TenantAuth } from '../../common/auth-context';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../../common/errors';
@@ -22,6 +26,8 @@ import { KitchenService } from '../operations/kitchen.service';
 import { MenuService } from '../catalog/menu.service';
 import { StockLedger } from '../inventory/ledger.service';
 import { RecipeService } from '../inventory/recipe.service';
+import { LoyaltyService } from '../customers/loyalty.service';
+import { PromotionService, type VoucherHit } from '../customers/promotions.service';
 import { ApprovalService, type Approver } from './approval.service';
 import { GatewayService } from './gateway.service';
 import type { WebhookEvent } from './payment-provider';
@@ -32,6 +38,8 @@ const ORDER_INCLUDE = {
   payments: { orderBy: { createdAt: 'asc' as const } },
   refunds: { orderBy: { createdAt: 'asc' as const } },
   outlet: { select: { id: true, name: true, code: true, address: true, phone: true } },
+  promotions: { orderBy: { createdAt: 'asc' as const } },
+  customer: { select: { id: true, name: true, phone: true, pointsBalance: true, status: true, tier: { select: { name: true, color: true } } } },
 };
 type OrderFull = Prisma.OrderGetPayload<{ include: typeof ORDER_INCLUDE }>;
 
@@ -46,6 +54,15 @@ export interface CartInput {
   type: OrderCreateInput['type'];
   discount?: OrderCreateInput['discount'];
   lines: { productId: string; qty: number; optionIds: string[]; note?: string | null; discount?: OrderCreateInput['lines'][number]['discount'] }[];
+}
+
+/** Phase 6: who is buying and what they bring, for the promotion engine. */
+export interface PromoInput {
+  channel: PromoChannel;
+  timezone: string;
+  member: { tierId: string | null } | null;
+  voucher: VoucherHit | null;
+  reward: { id: string; name: string; kind: 'amount' | 'free_item'; value: bigint; productId: string | null } | null;
 }
 type Priced = Awaited<ReturnType<SalesService['priceCart']>>;
 
@@ -65,6 +82,8 @@ export class SalesService {
     private readonly rt: RealtimeService,
     private readonly recipes: RecipeService,
     private readonly ledger: StockLedger,
+    private readonly promos: PromotionService,
+    private readonly loyalty: LoyaltyService,
   ) {}
 
   /** Every order change refreshes the POS order lists, the KDS and the floor plan of its outlet. */
@@ -96,7 +115,18 @@ export class SalesService {
           if (ses.closedAt) throw conflict('TABLE_CLOSED', 'Meja ini sudah ditutup');
           table = { id: ses.table.id, label: ses.table.label, sessionId: ses.id };
         }
-        const { settings, lines, priced } = await this.priceCart(tx, outletId, input);
+        // Phase 6: member, voucher and reward
+        const customer = input.customerId ? await this.loyalty.forOrder(tx, input.customerId) : null;
+        const today = clockAt(new Date(), outlet.timezone).date;
+        const voucher = input.voucherCode ? await this.promos.checkVoucher(tx, input.voucherCode, { customerId: customer?.id, today }) : null;
+        const reward = input.rewardId && customer ? await this.loyalty.reward(tx, input.rewardId, customer) : null;
+        const { settings, lines, priced } = await this.priceCart(tx, outletId, input, {
+          channel: 'pos',
+          timezone: outlet.timezone,
+          member: customer ? { tierId: customer.tierId } : null,
+          voucher,
+          reward,
+        });
         const hasDiscount = !!input.discount || input.lines.some((l) => l.discount);
         const discountApprovedBy = hasDiscount ? await this.approval.require(tx, auth, 'sales.discount', outletId, input.approver) : null;
         this.assertTotal(priced.total, input.expectedTotal);
@@ -118,12 +148,14 @@ export class SalesService {
             tableLabel: table ? table.label : input.type === 'dine_in' ? (input.tableLabel ?? null) : null,
             tableId: table?.id ?? null,
             tableSessionId: table?.sessionId ?? null,
-            customerName: input.customerName ?? null,
+            customerName: input.customerName || customer?.name || null,
+            customerId: customer?.id ?? null,
             note: input.note ?? null,
             sentToKitchenAt: settings.kitchenTrigger === 'on_create' ? now : null,
             gross: BigInt(priced.gross),
             itemDiscount: BigInt(priced.itemDiscount),
             subtotal: BigInt(priced.subtotal),
+            promoDiscount: BigInt(priced.promoDiscount),
             orderDiscountType: input.discount?.type ?? null,
             orderDiscountValue: input.discount ? BigInt(input.discount.value) : null,
             orderDiscount: BigInt(priced.orderDiscount),
@@ -138,6 +170,7 @@ export class SalesService {
           },
           include: ORDER_INCLUDE,
         });
+        await this.savePromotions(tx, { tenantId: auth.tenant.id, orderId: order.id, customerId: customer?.id ?? null, userId: auth.user.id }, priced, voucher, reward);
         await this.audit.log(tx, {
           tenantId: auth.tenant.id,
           actorUserId: auth.user.id,
@@ -150,16 +183,15 @@ export class SalesService {
             code,
             total: priced.total,
             ...(discountApprovedBy ? { discount: { item: priced.itemDiscount, order: priced.orderDiscount, approvedBy: discountApprovedBy } } : {}),
+            ...(priced.promoDiscount ? { promo: priced.promoDiscount, voucher: voucher?.code ?? null, reward: reward?.id ?? null } : {}),
+            ...(customer ? { customerId: customer.id } : {}),
           },
           ip: meta.ip,
         });
         await this.outbox(tx, auth.tenant.id, 'order.created', order.id, { outletId, total: priced.total });
         this.changed(tx, auth.tenant.id, outletId, order.id);
-        if (order.sentToKitchenAt) {
-          await this.kitchen.route(tx, order.id);
-          return this.orderOut(await this.reload(tx, order.id));
-        }
-        return this.orderOut(order);
+        if (order.sentToKitchenAt) await this.kitchen.route(tx, order.id);
+        return this.full(tx, order.id);
       });
     } catch (e) {
       // Two identical submits raced: the loser returns the winner's order.
@@ -201,7 +233,7 @@ export class SalesService {
   async getOrder(auth: TenantAuth, id: string) {
     return this.db.tenant(ctx(auth), async (tx) => {
       const o = await this.loadScoped(tx, auth, id);
-      const out = this.orderOut(o);
+      const out = await this.withLoyalty(tx, this.orderOut(o));
       // cost of goods is for people who see stock value, never for the till
       if (auth.device || !auth.tenant.permissions.includes('inventory.read')) return out;
       const estimate = o.items.reduce((a, i) => a + (i.status === 'cancelled' ? 0 : toNum(i.costEstimate)), 0);
@@ -292,6 +324,9 @@ export class SalesService {
       await tx.payment.updateMany({ where: { orderId: id, status: 'pending' }, data: { status: 'expired' } });
       await tx.order.update({ where: { id }, data: { fulfillmentStatus: 'cancelled', cancelledAt: new Date(), cancelReason: reason, cancelledBy: approvedBy } });
       await tx.orderItem.updateMany({ where: { orderId: id }, data: { status: 'cancelled' } });
+      // the voucher use and the points traded come back
+      await this.promos.release(tx, id);
+      await this.loyalty.onCancelled(tx, id, auth.user.id);
       // items already made keep their stock movement; the cost is written off as waste
       const wasted = await this.ledger.wasteFromOrder(tx, { tenantId: auth.tenant.id, orderId: id, reason: 'voided', share: { num: 1, den: 1 }, userId: auth.user.id, note: reason });
       this.changed(tx, auth.tenant.id, o.outletId, id);
@@ -368,7 +403,7 @@ export class SalesService {
       const dup = await tx.payment.findUnique({ where: { tenantId_idempotencyKey: { tenantId: auth.tenant.id, idempotencyKey: key } } });
       if (dup) {
         if (dup.orderId !== orderId) throw conflict('IDEMPOTENCY_KEY_REUSED', 'Kunci idempoten sudah dipakai untuk pesanan lain');
-        return { payment: this.paymentOut(dup), order: this.orderOut(await this.reload(tx, orderId)), replayed: true };
+        return { payment: this.paymentOut(dup), order: await this.full(tx, orderId), replayed: true };
       }
       this.assertPayable(o);
       if (await tx.payment.findFirst({ where: { orderId, status: 'pending' }, select: { id: true } }))
@@ -401,7 +436,7 @@ export class SalesService {
         data: { paymentId: p.id, amount: applied, tendered, change },
         ip: meta.ip,
       });
-      return { payment: this.paymentOut(p), order: this.orderOut(await this.reload(tx, orderId)) };
+      return { payment: this.paymentOut(p), order: await this.full(tx, orderId) };
     });
   }
 
@@ -450,6 +485,53 @@ export class SalesService {
         ip: meta.ip,
       });
       return { payment: this.paymentOut(p), order: this.orderOut(await this.reload(tx, orderId)) };
+    });
+  }
+
+  /**
+   * A guest pays a self-order from their phone (QRIS / e-wallet through the business's gateway). Opening the
+   * page again shows the payment already waiting instead of creating another one. The webhook settles it.
+   */
+  async guestCharge(tenantId: string, orderId: string, method: 'qris' | 'ewallet', ip?: string) {
+    let provider!: NonNullable<Awaited<ReturnType<GatewayService['forTenant']>>>['provider'];
+    const pending = await this.db.tenant({ tenantId }, async (tx) => {
+      const g = await this.gateway.forTenant(tx);
+      if (!g || !g.provider.methods.includes(method)) throw conflict('GATEWAY_NOT_CONFIGURED', 'Pembayaran online belum tersedia. Silakan bayar di kasir.');
+      provider = g.provider;
+      await tx.$queryRaw`SELECT id FROM orders WHERE id = ${orderId}::uuid FOR UPDATE`;
+      const o = await tx.order.findUniqueOrThrow({ where: { id: orderId } });
+      this.assertPayable(o);
+      const waiting = await tx.payment.findFirst({ where: { orderId, status: 'pending' } });
+      if (waiting) return { waiting };
+      const p = await tx.payment.create({
+        data: {
+          tenantId,
+          orderId,
+          idempotencyKey: `guest:${orderId}:${Date.now()}`,
+          method,
+          provider: provider.code,
+          status: 'pending',
+          amount: BigInt(toNum(o.total) - toNum(o.paidTotal)),
+          receivedBy: null,
+        },
+      });
+      return { p, code: o.code };
+    });
+    if ('waiting' in pending && pending.waiting) return this.paymentOut(pending.waiting);
+    const { p, code } = pending as { p: Prisma.PaymentGetPayload<object>; code: string };
+    let c;
+    try {
+      c = await provider.createCharge({ paymentId: p.id, orderCode: code, amount: toNum(p.amount), method });
+    } catch {
+      await this.db.tenant({ tenantId }, (tx) => tx.payment.update({ where: { id: p.id }, data: { status: 'failed' } }));
+      throw new AppError(HttpStatus.BAD_GATEWAY, 'GATEWAY_ERROR', 'Pembayaran online sedang gangguan. Silakan bayar di kasir.');
+    }
+    return this.db.tenant({ tenantId }, async (tx) => {
+      const upd = await tx.payment.update({ where: { id: p.id }, data: { providerRef: c.providerRef, providerData: { display: c.display, expiresAt: c.expiresAt } } });
+      await this.audit.log(tx, { tenantId, action: 'payment.guest_requested', entityType: 'order', entityId: orderId, data: { paymentId: p.id, method, amount: toNum(p.amount), provider: provider.code }, ip });
+      const o = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { outletId: true } });
+      this.changed(tx, tenantId, o.outletId, orderId);
+      return this.paymentOut(upd);
     });
   }
 
@@ -571,6 +653,9 @@ export class SalesService {
         const refundedTotal = toNum(o.refundedTotal) + body.amount;
         const status = derivePaymentStatus(toNum(o.total), toNum(o.paidTotal), refundedTotal);
         await tx.order.update({ where: { id: orderId }, data: { refundedTotal: BigInt(refundedTotal), paymentStatus: status } });
+        // points earned on the refunded share go back (Phase 6)
+        const firstRefund = await tx.refund.findFirst({ where: { idempotencyKey: `${key}:0` }, select: { id: true } });
+        await this.loyalty.onRefund(tx, orderId, firstRefund!.id, body.amount, auth.user.id);
         // a refund never puts ingredients back on the shelf: what was made is written off as waste
         await this.ledger.wasteFromOrder(tx, { tenantId: auth.tenant.id, orderId, reason: 'returned', share: { num: body.amount, den: toNum(o.total) }, userId: auth.user.id, note: body.reason });
         await this.audit.log(tx, {
@@ -597,7 +682,7 @@ export class SalesService {
   // ================================================================ cart pricing (shared with self-order)
 
   /** Validates the lines against the outlet's live menu and prices them with the outlet's rules. */
-  async priceCart(tx: Tx, outletId: string, cart: CartInput) {
+  async priceCart(tx: Tx, outletId: string, cart: CartInput, promo?: PromoInput) {
     const settings = await this.menu.settings(tx, outletId);
     const products = new Map((await this.menu.products(tx, outletId, [...new Set(cart.lines.map((l) => l.productId))])).map((p) => [p.id, p]));
     const lines = cart.lines.map((l, i) => {
@@ -608,11 +693,30 @@ export class SalesService {
       if (sel.problems.length) throw badRequest('INVALID_MODIFIERS', `${p.name}: ${problemMessage(sel.problems[0]!)}`, { lineIndex: i, problems: sel.problems });
       return { p, l, sel };
     });
+    let promoIn = null;
+    if (promo) {
+      const ctx = this.promos.context({ outletId, timezone: promo.timezone, channel: promo.channel, type: cart.type, member: promo.member, voucherPromoId: promo.voucher?.rule.id });
+      let rules = await this.promos.activeRules(tx, ctx.clock.date);
+      // the voucher's own dates narrow its promotion
+      if (promo.voucher) rules = [...rules.filter((r) => r.id !== promo.voucher!.rule.id), promo.voucher.rule];
+      const r = promo.reward;
+      const reward: RewardApply | null = r ? { id: r.id, name: r.name, kind: r.kind, value: toNum(r.value), productId: r.productId } : null;
+      promoIn = { rules, ctx, lines: lines.map(({ p }) => ({ productId: p.id, categoryId: p.categoryId })), reward };
+    }
     try {
       const priced = priceOrder(
-        { type: cart.type, discount: cart.discount, lines: lines.map(({ l, sel }) => ({ unitPrice: sel.unitPrice, qty: l.qty, discount: l.discount })) },
+        { type: cart.type, discount: cart.discount, lines: lines.map(({ l, sel }) => ({ unitPrice: sel.unitPrice, qty: l.qty, discount: l.discount })), promo: promoIn },
         settings,
       );
+      if (promo?.voucher && promoIn && !priced.promotions.some((x) => x.voucher)) {
+        const bases = priced.lines.map((pl) => pl.gross - pl.itemDiscount);
+        throw this.promos.explain(
+          promo.voucher.rule,
+          promoIn.ctx,
+          lines.map(({ p, l, sel }, i) => ({ productId: p.id, categoryId: p.categoryId, unitPrice: sel.unitPrice, qty: l.qty, base: bases[i]! })),
+          priced.subtotal,
+        );
+      }
       return { settings, lines, priced };
     } catch (e) {
       if (e instanceof PricingError) throw badRequest(e.code, e.message, { lineIndex: e.lineIndex });
@@ -626,6 +730,38 @@ export class SalesService {
         serverTotal,
         posTotal: shownTotal,
       });
+  }
+
+  /** Records what took money off the order, takes the voucher use and the points traded (same transaction). */
+  async savePromotions(
+    tx: Tx,
+    a: { tenantId: string; orderId: string; customerId: string | null; userId: string | null },
+    priced: Priced['priced'],
+    voucher: VoucherHit | null,
+    reward: { id: string; name: string; pointsCost: number } | null,
+  ) {
+    const pos = (ls: number[]) => ls.map((amount, position) => ({ position, amount })).filter((x) => x.amount > 0);
+    for (const p of priced.promotions)
+      await tx.orderPromotion.create({
+        data: {
+          tenantId: a.tenantId,
+          orderId: a.orderId,
+          source: 'promotion',
+          promotionId: p.promotionId,
+          voucherId: p.voucher ? voucher!.voucherId : null,
+          name: p.voucher ? `${p.name} (${voucher!.code})` : p.name,
+          amount: BigInt(p.amount),
+          lines: pos(p.lines),
+        },
+      });
+    if (priced.reward && reward) {
+      await tx.orderPromotion.create({
+        data: { tenantId: a.tenantId, orderId: a.orderId, source: 'reward', rewardId: reward.id, name: `${reward.name} (${reward.pointsCost} poin)`, amount: BigInt(priced.reward.amount), lines: pos(priced.reward.lines) },
+      });
+      await this.loyalty.redeem(tx, { tenantId: a.tenantId, customerId: a.customerId!, orderId: a.orderId, rewardId: reward.id, points: reward.pointsCost, userId: a.userId });
+    }
+    const v = priced.promotions.find((p) => p.voucher);
+    if (voucher && v) await this.promos.consume(tx, { voucherId: voucher.voucherId, perCustomerLimit: voucher.row.perCustomerLimit }, a.orderId, a.customerId, v.amount);
   }
 
   pricingSnapshot(priced: Priced['priced'], settings: Priced['settings']) {
@@ -670,6 +806,7 @@ export class SalesService {
         discountValue: l.discount ? BigInt(l.discount.value) : null,
         gross: BigInt(pl.gross),
         itemDiscount: BigInt(pl.itemDiscount),
+        promoDiscount: BigInt(pl.promoDiscount),
         orderDiscount: BigInt(pl.orderDiscount),
         net: BigInt(pl.net),
         service: BigInt(pl.service),
@@ -702,6 +839,7 @@ export class SalesService {
     await tx.order.update({ where: { id: o.id }, data: { paidTotal: BigInt(paid), paymentStatus: status, ...(toKitchen ? { sentToKitchenAt: new Date() } : {}) } });
     if (toKitchen) await this.kitchen.route(tx, o.id);
     if (status === 'paid' && (snap.stockTrigger ?? 'on_paid') === 'on_paid') await this.ledger.consumeOrder(tx, { tenantId: o.tenantId, orderId: o.id, userId });
+    if (status === 'paid') await this.loyalty.onPaid(tx, o.id, userId);
     this.changed(tx, o.tenantId, o.outletId, o.id);
     if (status === 'paid') await this.outbox(tx, o.tenantId, 'order.paid', o.id, { total: toNum(o.total) });
   }
@@ -721,6 +859,18 @@ export class SalesService {
 
   reload(tx: Tx, id: string) {
     return tx.order.findUniqueOrThrow({ where: { id }, include: ORDER_INCLUDE });
+  }
+
+  /** The order as the POS shows it, with the member's points for this order. */
+  async full(tx: Tx, id: string) {
+    return this.withLoyalty(tx, this.orderOut(await this.reload(tx, id)));
+  }
+
+  async withLoyalty<T extends { id: string; customer: { id: string } | null }>(tx: Tx, out: T) {
+    if (!out.customer) return { ...out, loyalty: null };
+    const entries = await tx.loyaltyEntry.findMany({ where: { orderId: out.id, customerId: out.customer.id }, select: { kind: true, points: true } });
+    const sum = (k: string[]) => entries.filter((e) => k.includes(e.kind)).reduce((a, e) => a + e.points, 0);
+    return { ...out, loyalty: { earned: sum(['earn', 'referral']), redeemed: -sum(['redeem']), returned: sum(['redeem_reversal']), clawedBack: -sum(['clawback']) } };
   }
 
   private inScope(auth: TenantAuth, outletId: string) {
@@ -762,6 +912,9 @@ export class SalesService {
       tableSessionId: o.tableSessionId,
       customerName: o.customerName,
       customerPhone: o.customerPhone,
+      customer: o.customer
+        ? { id: o.customer.id, name: o.customer.name, phone: maskPhone(o.customer.phone), points: o.customer.pointsBalance, tier: o.customer.tier?.name ?? null, tierColor: o.customer.tier?.color ?? null }
+        : null,
       note: o.note,
       expiresAt: o.expiresAt,
       paymentStatus: o.paymentStatus,
@@ -770,6 +923,8 @@ export class SalesService {
       gross: toNum(o.gross),
       itemDiscount: toNum(o.itemDiscount),
       subtotal: toNum(o.subtotal),
+      promoDiscount: toNum(o.promoDiscount),
+      promotions: o.promotions.map((p) => ({ source: p.source, promotionId: p.promotionId, rewardId: p.rewardId, voucher: !!p.voucherId, name: p.name, amount: toNum(p.amount) })),
       orderDiscount: toNum(o.orderDiscount),
       orderDiscountRule: o.orderDiscountType ? { type: o.orderDiscountType, value: toNum(o.orderDiscountValue) } : null,
       net: toNum(o.net),
@@ -798,6 +953,7 @@ export class SalesService {
         discountRule: i.discountType ? { type: i.discountType, value: toNum(i.discountValue) } : null,
         gross: toNum(i.gross),
         itemDiscount: toNum(i.itemDiscount),
+        promoDiscount: toNum(i.promoDiscount),
         orderDiscount: toNum(i.orderDiscount),
         net: toNum(i.net),
         service: toNum(i.service),

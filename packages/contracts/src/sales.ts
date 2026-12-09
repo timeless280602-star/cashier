@@ -85,6 +85,8 @@ export const salesSettingsSchema = z
     selfOrderExpiryMin: z.number().int().min(5).max(240),
     /** the counter QR (no table) may also take takeaway orders */
     selfOrderTakeaway: z.boolean(),
+    /** Phase 6: guests may pay a self-order from their phone (needs the business's payment gateway) */
+    selfOrderPayOnline: z.boolean(),
   })
   .partial()
   .strict();
@@ -107,6 +109,18 @@ export const orderCreateSchema = z
     type: z.enum(ORDER_TYPE_VALUES),
     tableLabel: z.string().trim().max(20).nullable().optional(),
     customerName: z.string().trim().max(80).nullable().optional(),
+    /** Phase 6: member attached at the till (earns points when paid, member promotions apply) */
+    customerId: uuid.nullable().optional(),
+    /** Phase 6: voucher code typed or scanned at the till */
+    voucherCode: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z0-9-]{3,24}$/, 'Kode voucher 3–24 huruf/angka')
+      .nullable()
+      .optional(),
+    /** Phase 6: loyalty reward traded for points (needs customerId) */
+    rewardId: uuid.nullable().optional(),
     note: z.string().trim().max(300).nullable().optional(),
     lines: z
       .array(
@@ -127,7 +141,8 @@ export const orderCreateSchema = z
     expectedTotal: z.number().int().min(0),
     approver: approverSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine((o) => !o.rewardId || !!o.customerId, { message: 'Pilih pelanggan sebelum menukar poin', path: ['rewardId'] });
 export type OrderCreateInput = z.infer<typeof orderCreateSchema>;
 
 export const paymentCreateSchema = z

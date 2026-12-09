@@ -2,7 +2,7 @@ import { Controller, Delete, Get, Header, HttpCode, Param, ParseUUIDPipe, Post, 
 import { ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { z } from 'zod';
-import { orderCodeSchema, selfOrderCreateSchema, selfOrderPointSchema, selfOrderPointsQuerySchema } from '@tenant-os/contracts';
+import { guestPaySchema, guestReviewSchema, guestVoucherSchema, orderCodeSchema, selfOrderCreateSchema, selfOrderPointSchema, selfOrderPointsQuerySchema } from '@tenant-os/contracts';
 import { clientIp, Public, RequirePermissions, TenantAuthParam, type TenantAuth } from '../../common/auth-context';
 import { badRequest } from '../../common/errors';
 import { ApiZodBody, ZBody, ZQuery } from '../../common/zod';
@@ -38,6 +38,36 @@ export class SelfOrderPublicController {
   @Header('Cache-Control', 'no-store')
   track(@Param('token') token: string, @Req() req: Request) {
     return this.so.track(token, ip(req));
+  }
+
+  /** Phase 6: check a voucher code before ordering (wrong guesses are rate-limited). */
+  @Public()
+  @Post('so/:token/voucher')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @ApiZodBody(guestVoucherSchema)
+  voucher(@Param('token') token: string, @ZBody(guestVoucherSchema) b: z.infer<typeof guestVoucherSchema>, @Req() req: Request) {
+    return this.so.guestVoucher(token, b.code, ip(req));
+  }
+
+  /** Phase 6: rate the order (once, after it was paid and made). */
+  @Public()
+  @Post('track/:token/review')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @ApiZodBody(guestReviewSchema)
+  review(@Param('token') token: string, @ZBody(guestReviewSchema) b: z.infer<typeof guestReviewSchema>, @Req() req: Request) {
+    return this.so.guestReview(token, b, ip(req));
+  }
+
+  /** Phase 6: pay from the phone through the business's gateway. */
+  @Public()
+  @Post('track/:token/pay')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @ApiZodBody(guestPaySchema)
+  pay(@Param('token') token: string, @ZBody(guestPaySchema) b: z.infer<typeof guestPaySchema>, @Req() req: Request) {
+    return this.so.guestPay(token, b.method, ip(req));
   }
 }
 

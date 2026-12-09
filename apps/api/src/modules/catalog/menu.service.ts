@@ -12,6 +12,7 @@ export interface OutletSettings extends PricingSettings {
   selfOrderEnabled: boolean;
   selfOrderExpiryMin: number;
   selfOrderTakeaway: boolean;
+  selfOrderPayOnline: boolean;
   /** true while the outlet still runs on defaults nobody has confirmed */
   isDefault: boolean;
 }
@@ -28,7 +29,7 @@ export interface MenuProduct {
   groups: ModifierGroupDef[];
 }
 
-export const SELF_ORDER_DEFAULTS = { selfOrderEnabled: false, selfOrderExpiryMin: 15, selfOrderTakeaway: true };
+export const SELF_ORDER_DEFAULTS = { selfOrderEnabled: false, selfOrderExpiryMin: 15, selfOrderTakeaway: true, selfOrderPayOnline: false };
 
 @Injectable()
 export class MenuService {
@@ -51,6 +52,7 @@ export class MenuService {
       selfOrderEnabled: s.selfOrderEnabled,
       selfOrderExpiryMin: s.selfOrderExpiryMin,
       selfOrderTakeaway: s.selfOrderTakeaway,
+      selfOrderPayOnline: s.selfOrderPayOnline,
       isDefault: false,
     };
   }
@@ -101,13 +103,13 @@ export class MenuService {
   }
 
   async forOutlet(tx: Tx, outletId: string) {
-    const outlet = await tx.outlet.findUnique({ where: { id: outletId }, select: { id: true, name: true, code: true, status: true } });
+    const outlet = await tx.outlet.findUnique({ where: { id: outletId }, select: { id: true, name: true, code: true, status: true, timezone: true } });
     if (!outlet || outlet.status !== 'active') throw notFound('Outlet');
     const [settings, categories, products] = await Promise.all([
       this.settings(tx, outletId),
       tx.category.findMany({ where: { status: 'active' }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], select: { id: true, name: true } }),
       this.products(tx, outletId),
     ]);
-    return { outlet: { id: outlet.id, name: outlet.name, code: outlet.code }, settings, categories, products };
+    return { outlet: { id: outlet.id, name: outlet.name, code: outlet.code, timezone: outlet.timezone }, settings, categories, products };
   }
 }

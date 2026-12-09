@@ -477,6 +477,8 @@ model OutletSalesSettings {
   selfOrderExpiryMin Int            @default(15) @map("self_order_expiry_min")
   /// the counter QR may also take takeaway orders
   selfOrderTakeaway  Boolean        @default(true) @map("self_order_takeaway")
+  /// Phase 6: guests may pay a self-order from their phone through the business's payment gateway
+  selfOrderPayOnline Boolean        @default(false) @map("self_order_pay_online")
   updatedAt          DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
   outlet             Outlet         @relation(fields: [tenantId, outletId], references: [tenantId, id], onDelete: Cascade)
 
@@ -510,6 +512,8 @@ model Order {
   tableSessionId     String?           @map("table_session_id") @db.Uuid
   customerName       String?           @map("customer_name")
   customerPhone      String?           @map("customer_phone")
+  /// Phase 6: member attached to the order (earns points when paid)
+  customerId         String?           @map("customer_id") @db.Uuid
   note               String?
   /// self-order: secret for the customer's status page (never the short code)
   trackToken         String?           @unique @map("track_token")
@@ -522,6 +526,8 @@ model Order {
   gross              BigInt
   itemDiscount       BigInt            @map("item_discount")
   subtotal           BigInt
+  /// Phase 6: automatic promotions, voucher and loyalty reward (after subtotal, before the manual order discount)
+  promoDiscount      BigInt            @default(0) @map("promo_discount")
   orderDiscountType  String?           @map("order_discount_type")
   orderDiscountValue BigInt?           @map("order_discount_value")
   orderDiscount      BigInt            @map("order_discount")
@@ -546,11 +552,14 @@ model Order {
   items              OrderItem[]
   payments           Payment[]
   refunds            Refund[]
+  customer           Customer?         @relation(fields: [tenantId, customerId], references: [tenantId, id])
+  promotions         OrderPromotion[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, clientRef])
   @@unique([outletId, businessDate, number])
   @@unique([outletId, code])
+  @@index([tenantId, customerId, createdAt(sort: Desc)])
   @@index([tenantId, outletId, createdAt(sort: Desc)])
   @@index([expiresAt])
   @@index([tableSessionId])
@@ -577,6 +586,8 @@ model OrderItem {
   discountValue   BigInt?    @map("discount_value")
   gross           BigInt
   itemDiscount    BigInt     @map("item_discount")
+  /// Phase 6: share of promotions, voucher and reward
+  promoDiscount   BigInt     @default(0) @map("promo_discount")
   orderDiscount   BigInt     @map("order_discount")
   net             BigInt
   service         BigInt
@@ -615,7 +626,8 @@ model Payment {
   tendered       BigInt? // cash handed over
   change         BigInt? // cash returned
   providerData   Json?               @map("provider_data") // e.g. QR string, expiry
-  receivedBy     String              @map("received_by") @db.Uuid
+  /// null when the guest paid from their own phone (self-order online payment)
+  receivedBy     String?             @map("received_by") @db.Uuid
   deviceId       String?             @map("device_id") @db.Uuid
   paidAt         DateTime?           @map("paid_at") @db.Timestamptz(3)
   createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -1575,4 +1587,370 @@ model FinanceQueue {
   @@unique([tenantId, sourceType, sourceKey])
   @@index([tenantId, nextAt, id])
   @@map("finance_queue")
+}
+
+// ================================================================ Phase 6: customers, loyalty, promotions, reviews
+
+enum CustomerStatus {
+  active
+  archived
+  erased
+}
+
+enum ConsentPurpose {
+  membership
+  marketing
+}
+
+enum CustomerSource {
+  pos
+  self_order
+  back_office
+}
+
+enum LoyaltyKind {
+  earn
+  redeem
+  redeem_reversal
+  clawback
+  adjust
+  expire
+  referral
+}
+
+enum RewardKind {
+  amount
+  free_item
+}
+
+enum PromoKind {
+  order_percent
+  order_amount
+  item_percent
+  item_amount
+  buy_x_get_y
+}
+
+enum PromoStatus {
+  active
+  paused
+  archived
+}
+
+enum RedemptionStatus {
+  applied
+  released
+}
+
+enum ReferralStatus {
+  pending
+  qualified
+}
+
+/// One per business. Points are whole numbers; balances live on customers and only change through loyalty_ledger.
+model LoyaltySettings {
+  tenantId        String   @id @map("tenant_id") @db.Uuid
+  enabled         Boolean  @default(false)
+  /// one point for every this many minor units of net spend (after discounts, before tax and service)
+  earnPer         BigInt   @default(10000) @map("earn_per")
+  /// points lapse when a member has had no points activity for this many months (null: never)
+  expiryMonths    Int?     @default(12) @map("expiry_months")
+  referralEnabled Boolean  @default(false) @map("referral_enabled")
+  referrerBonus   Int      @default(0) @map("referrer_bonus")
+  refereeBonus    Int      @default(0) @map("referee_bonus")
+  updatedBy       String?  @map("updated_by") @db.Uuid
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("loyalty_settings")
+}
+
+model MembershipTier {
+  id               String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String        @map("tenant_id") @db.Uuid
+  name             String
+  /// spend in the last 365 days needed to reach the tier
+  minSpend         BigInt        @map("min_spend")
+  /// points multiplier in basis points: 10000 = 1×, 15000 = 1.5×
+  earnMultiplierBp Int           @default(10000) @map("earn_multiplier_bp")
+  perks            String?
+  color            String?
+  status           CatalogStatus @default(active)
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  customers        Customer[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, name])
+  @@map("membership_tiers")
+}
+
+model Customer {
+  id             String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId       String            @map("tenant_id") @db.Uuid
+  /// +62… ; null once the customer's data was erased
+  phone          String?
+  name           String
+  email          String?
+  birthDate      DateTime?         @map("birth_date") @db.Date
+  note           String?
+  homeOutletId   String?           @map("home_outlet_id") @db.Uuid
+  tierId         String?           @map("tier_id") @db.Uuid
+  /// cache of the ledger, kept by a trigger on loyalty_ledger; never negative
+  pointsBalance  Int               @default(0) @map("points_balance")
+  lifetimePoints Int               @default(0) @map("lifetime_points")
+  /// net spend of paid orders minus refunds (minor units)
+  totalSpend     BigInt            @default(0) @map("total_spend")
+  visitCount     Int               @default(0) @map("visit_count")
+  firstVisitAt   DateTime?         @map("first_visit_at") @db.Timestamptz(3)
+  lastVisitAt    DateTime?         @map("last_visit_at") @db.Timestamptz(3)
+  /// last points movement; points lapse after LoyaltySettings.expiryMonths without one
+  lastPointsAt   DateTime?         @map("last_points_at") @db.Timestamptz(3)
+  referralCode   String            @map("referral_code")
+  referredById   String?           @map("referred_by_id") @db.Uuid
+  marketingOptIn Boolean           @default(false) @map("marketing_opt_in")
+  status         CustomerStatus    @default(active)
+  source         CustomerSource
+  erasedAt       DateTime?         @map("erased_at") @db.Timestamptz(3)
+  createdBy      String?           @map("created_by") @db.Uuid
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tier           MembershipTier?   @relation(fields: [tenantId, tierId], references: [tenantId, id])
+  orders         Order[]
+  ledger         LoyaltyEntry[]
+  consents       CustomerConsent[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, phone])
+  @@unique([tenantId, referralCode])
+  @@index([tenantId, name])
+  @@index([tenantId, lastVisitAt])
+  @@map("customers")
+}
+
+/// Append-only history of what the customer agreed to, when and where (UU PDP).
+model CustomerConsent {
+  id         BigInt         @id @default(autoincrement())
+  tenantId   String         @map("tenant_id") @db.Uuid
+  customerId String         @map("customer_id") @db.Uuid
+  purpose    ConsentPurpose
+  granted    Boolean
+  source     CustomerSource
+  recordedBy String?        @map("recorded_by") @db.Uuid
+  outletId   String?        @map("outlet_id") @db.Uuid
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  customer   Customer       @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Cascade)
+
+  @@index([customerId, createdAt])
+  @@map("customer_consents")
+}
+
+/// Append-only. A trigger fills balance_after and moves customers.points_balance in the same statement.
+model LoyaltyEntry {
+  id           BigInt      @id @default(autoincrement())
+  tenantId     String      @map("tenant_id") @db.Uuid
+  customerId   String      @map("customer_id") @db.Uuid
+  kind         LoyaltyKind
+  /// signed: + earned/returned, − redeemed/expired/taken back
+  points       Int
+  balanceAfter Int         @default(0) @map("balance_after")
+  orderId      String?     @map("order_id") @db.Uuid
+  refundId     String?     @map("refund_id") @db.Uuid
+  rewardId     String?     @map("reward_id") @db.Uuid
+  note         String?
+  createdBy    String?     @map("created_by") @db.Uuid
+  createdAt    DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  customer     Customer    @relation(fields: [tenantId, customerId], references: [tenantId, id])
+
+  @@index([customerId, id])
+  @@index([orderId])
+  @@map("loyalty_ledger")
+}
+
+model Reward {
+  id         String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String        @map("tenant_id") @db.Uuid
+  name       String
+  kind       RewardKind
+  pointsCost Int           @map("points_cost")
+  /// amount: minor units off the order
+  value      BigInt        @default(0)
+  /// free_item: one unit of this product
+  productId  String?       @map("product_id") @db.Uuid
+  status     CatalogStatus @default(active)
+  sortOrder  Int           @default(0) @map("sort_order")
+  createdAt  DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@map("rewards")
+}
+
+model Referral {
+  id          String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String         @map("tenant_id") @db.Uuid
+  referrerId  String         @map("referrer_id") @db.Uuid
+  refereeId   String         @map("referee_id") @db.Uuid
+  status      ReferralStatus @default(pending)
+  orderId     String?        @map("order_id") @db.Uuid
+  qualifiedAt DateTime?      @map("qualified_at") @db.Timestamptz(3)
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, refereeId])
+  @@index([tenantId, referrerId])
+  @@map("referrals")
+}
+
+/// Saved customer filters (rules JSON), evaluated when opened.
+model CustomerSegment {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  name      String
+  rules     Json
+  createdBy String?  @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, name])
+  @@map("customer_segments")
+}
+
+model Promotion {
+  id          String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String         @map("tenant_id") @db.Uuid
+  name        String
+  description String?
+  kind        PromoKind
+  /// percent kinds and buy_x_get_y: 1–100; amount kinds: minor units
+  value       BigInt
+  maxDiscount BigInt?        @map("max_discount")
+  buyQty      Int?           @map("buy_qty")
+  getQty      Int?           @map("get_qty")
+  priority    Int            @default(100)
+  stackable   Boolean        @default(true)
+  productIds  String[]       @default([]) @map("product_ids") @db.Uuid
+  categoryIds String[]       @default([]) @map("category_ids") @db.Uuid
+  minSubtotal BigInt?        @map("min_subtotal")
+  orderTypes  OrderType[]    @default([]) @map("order_types")
+  channels    OrderChannel[] @default([])
+  outletIds   String[]       @default([]) @map("outlet_ids") @db.Uuid
+  daysOfWeek  Int[]          @default([]) @map("days_of_week")
+  timeStart   String?        @map("time_start")
+  timeEnd     String?        @map("time_end")
+  startsOn    DateTime?      @map("starts_on") @db.Date
+  endsOn      DateTime?      @map("ends_on") @db.Date
+  memberOnly  Boolean        @default(false) @map("member_only")
+  tierIds     String[]       @default([]) @map("tier_ids") @db.Uuid
+  voucherOnly Boolean        @default(false) @map("voucher_only")
+  status      PromoStatus    @default(active)
+  createdBy   String?        @map("created_by") @db.Uuid
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  vouchers    Voucher[]
+
+  @@unique([tenantId, id])
+  @@map("promotions")
+}
+
+model Voucher {
+  id               String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String              @map("tenant_id") @db.Uuid
+  promotionId      String              @map("promotion_id") @db.Uuid
+  /// upper case, unique per business
+  code             String
+  /// null: unlimited; the database refuses used_count above it
+  usageLimit       Int?                @map("usage_limit")
+  usedCount        Int                 @default(0) @map("used_count")
+  perCustomerLimit Int?                @map("per_customer_limit")
+  startsOn         DateTime?           @map("starts_on") @db.Date
+  endsOn           DateTime?           @map("ends_on") @db.Date
+  active           Boolean             @default(true)
+  batch            String?
+  createdBy        String?             @map("created_by") @db.Uuid
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  promotion        Promotion           @relation(fields: [tenantId, promotionId], references: [tenantId, id])
+  redemptions      VoucherRedemption[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@index([tenantId, promotionId])
+  @@map("vouchers")
+}
+
+model VoucherRedemption {
+  id         String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String           @map("tenant_id") @db.Uuid
+  voucherId  String           @map("voucher_id") @db.Uuid
+  orderId    String           @map("order_id") @db.Uuid
+  customerId String?          @map("customer_id") @db.Uuid
+  amount     BigInt
+  status     RedemptionStatus @default(applied)
+  releasedAt DateTime?        @map("released_at") @db.Timestamptz(3)
+  createdAt  DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  voucher    Voucher          @relation(fields: [tenantId, voucherId], references: [tenantId, id])
+
+  @@unique([voucherId, orderId])
+  @@index([voucherId, customerId])
+  @@map("voucher_redemptions")
+}
+
+/// What took money off an order: each promotion, the voucher and the reward, with its share per line.
+model OrderPromotion {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  orderId     String   @map("order_id") @db.Uuid
+  /// promotion | reward
+  source      String
+  promotionId String?  @map("promotion_id") @db.Uuid
+  voucherId   String?  @map("voucher_id") @db.Uuid
+  rewardId    String?  @map("reward_id") @db.Uuid
+  name        String
+  amount      BigInt
+  /// discount per order line position: [{position, amount}]
+  lines       Json
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  order       Order    @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([tenantId, promotionId])
+  @@map("order_promotions")
+}
+
+/// Rating of one ordered item by the guest (only for paid orders that were made).
+model ProductReview {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  orderId      String    @map("order_id") @db.Uuid
+  orderItemId  String    @unique @map("order_item_id") @db.Uuid
+  productId    String    @map("product_id") @db.Uuid
+  outletId     String    @map("outlet_id") @db.Uuid
+  customerId   String?   @map("customer_id") @db.Uuid
+  rating       Int
+  comment      String?
+  hiddenAt     DateTime? @map("hidden_at") @db.Timestamptz(3)
+  hiddenBy     String?   @map("hidden_by") @db.Uuid
+  hiddenReason String?   @map("hidden_reason")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([tenantId, productId, createdAt(sort: Desc)])
+  @@index([orderId])
+  @@map("product_reviews")
+}
+
+/// The guest's rating of the whole visit (one per order).
+model OrderFeedback {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  orderId      String    @unique @map("order_id") @db.Uuid
+  outletId     String    @map("outlet_id") @db.Uuid
+  customerId   String?   @map("customer_id") @db.Uuid
+  rating       Int
+  comment      String?
+  hiddenAt     DateTime? @map("hidden_at") @db.Timestamptz(3)
+  hiddenBy     String?   @map("hidden_by") @db.Uuid
+  hiddenReason String?   @map("hidden_reason")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("order_feedback")
 }

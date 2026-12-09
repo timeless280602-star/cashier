@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { Inject, Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import type { SelfOrderCreateInput } from '@tenant-os/contracts';
+import { clockAt } from '@tenant-os/domain';
 import type { Prisma, Tx } from '@tenant-os/db';
 import { canAccessOutlet, outletScope, type TenantAuth } from '../../common/auth-context';
 import { badRequest, conflict, forbidden, notFound, tooMany } from '../../common/errors';
@@ -11,6 +12,10 @@ import { RealtimeService } from '../../infra/realtime.service';
 import { RateLimiter, RedisService } from '../../infra/redis.service';
 import { AuditService } from '../audit/audit.service';
 import { MenuService } from '../catalog/menu.service';
+import { LoyaltyService } from '../customers/loyalty.service';
+import { PromotionService } from '../customers/promotions.service';
+import { ReviewsService } from '../customers/reviews.service';
+import { GatewayService } from '../sales/gateway.service';
 import { KitchenService } from '../operations/kitchen.service';
 import { isUniqueViolation, SalesService } from '../sales/sales.service';
 
@@ -25,8 +30,10 @@ const newToken = (bytes: number) => randomBytes(bytes).toString('base64url');
 const maskPhone = (p: string | null) => (p ? `${p.slice(0, 4)}••••${p.slice(-3)}` : null);
 
 const TRACK_INCLUDE = {
-  items: { orderBy: { position: 'asc' as const }, select: { name: true, qty: true, modifiers: true, note: true, status: true } },
+  items: { orderBy: { position: 'asc' as const }, select: { id: true, name: true, qty: true, modifiers: true, note: true, status: true, position: true, productId: true } },
   outlet: { select: { name: true, address: true } },
+  promotions: { orderBy: { createdAt: 'asc' as const }, select: { name: true, amount: true } },
+  payments: { where: { status: { in: ['pending' as const] } }, orderBy: { createdAt: 'desc' as const }, take: 1 },
 };
 type TrackOrder = Prisma.OrderGetPayload<{ include: typeof TRACK_INCLUDE }>;
 
@@ -53,6 +60,10 @@ export class SelfOrderService implements OnApplicationBootstrap, OnApplicationSh
     private readonly rt: RealtimeService,
     private readonly limiter: RateLimiter,
     private readonly redis: RedisService,
+    private readonly promos: PromotionService,
+    private readonly loyalty: LoyaltyService,
+    private readonly reviews: ReviewsService,
+    private readonly gateway: GatewayService,
   ) {}
 
   onApplicationBootstrap() {
@@ -94,8 +105,11 @@ export class SelfOrderService implements OnApplicationBootstrap, OnApplicationSh
     if (!outlet || outlet.status !== 'active' || !tenant || tenant.status !== 'active' || (p.tableId && (!table || table.status !== 'active')))
       throw notFound('Kode QR');
     if (!settings.selfOrderEnabled) throw conflict('SELF_ORDER_OFF', 'Pemesanan lewat QR sedang tidak aktif di outlet ini. Silakan pesan di kasir.');
+    // online payment needs the business's gateway with QRIS or e-wallet, and the outlet must allow it
+    const g = settings.selfOrderPayOnline ? await this.gateway.forTenant(tx) : null;
+    const payOnline = !!g && settings.kitchenTrigger === 'on_paid' && (g.provider.methods.includes('qris') || g.provider.methods.includes('ewallet'));
     const orderTypes: ('dine_in' | 'takeaway')[] = table ? ['dine_in'] : settings.selfOrderTakeaway ? ['dine_in', 'takeaway'] : ['dine_in'];
-    return { outlet, tenant, table, settings, orderTypes };
+    return { outlet, tenant, table, settings, orderTypes, payOnline, payMethods: g ? g.provider.methods.filter((m) => m === 'qris' || m === 'ewallet') : [] };
   }
 
   // Guests in one café often share the venue Wi-Fi's public IP, so per-IP limits are generous and
@@ -105,9 +119,13 @@ export class SelfOrderService implements OnApplicationBootstrap, OnApplicationSh
     const p = await this.point(token, ip);
     return this.db.tenant({ tenantId: p.tenantId }, async (tx) => {
       const c = await this.context(tx, p);
-      const [categories, products] = await Promise.all([
+      const today = clockAt(new Date(), c.outlet.timezone).date;
+      const [categories, products, promotions, loyalty, ratings] = await Promise.all([
         tx.category.findMany({ where: { status: 'active' }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], select: { id: true, name: true } }),
         this.menu.products(tx, p.outletId),
+        this.promos.rulesFor(tx, p.outletId, 'self_order', today, { guest: true }),
+        this.loyalty.settings(tx),
+        this.reviews.ratings(tx, p.outletId),
       ]);
       const s = c.settings;
       return {
@@ -127,7 +145,12 @@ export class SelfOrderService implements OnApplicationBootstrap, OnApplicationSh
           serviceOrderTypes: s.serviceOrderTypes,
         },
         categories: categories.filter((cat) => products.some((pr) => pr.categoryId === cat.id)),
-        products: products.map(({ sku: _sku, ...pr }) => pr),
+        products: products.map(({ sku: _sku, ...pr }) => ({ ...pr, rating: ratings.get(pr.id) ?? null })),
+        timezone: c.outlet.timezone,
+        promotions,
+        loyalty: { enabled: loyalty.enabled, earnPer: loyalty.earnPer, referralEnabled: loyalty.enabled && loyalty.referralEnabled },
+        payOnline: c.payOnline,
+        payMethods: c.payOnline ? c.payMethods : [],
       };
     });
   }
@@ -153,7 +176,21 @@ export class SelfOrderService implements OnApplicationBootstrap, OnApplicationSh
         });
         if (open >= MAX_OPEN_PER_POINT) throw conflict('QUEUE_FULL', 'Antrean bayar sedang penuh. Silakan pesan langsung di kasir.');
 
-        const { settings, lines, priced } = await this.sales.priceCart(tx, p.outletId, { type: input.type, lines: input.lines });
+        // Phase 6: points for a guest who joined with their number; voucher; promotions for guests (no member promos:
+        // a phone number typed on a guest page proves nothing)
+        const customer = input.joinMember && input.customerPhone
+          ? await this.loyalty.guest(tx, { tenantId: p.tenantId, outletId: p.outletId, ip }, { name: input.customerName, phone: input.customerPhone, marketingOptIn: input.marketingOptIn, referralCode: input.referralCode })
+          : null;
+        const today = clockAt(now, c.outlet.timezone).date;
+        const voucher = input.voucherCode ? await this.promos.checkVoucher(tx, input.voucherCode, { customerId: customer?.id, today }) : null;
+        if (voucher && (voucher.rule.memberOnly || voucher.rule.tierIds.length)) throw conflict('VOUCHER_MEMBER_ONLY', 'Voucher ini khusus member: tunjukkan di kasir');
+        const { settings, lines, priced } = await this.sales.priceCart(tx, p.outletId, { type: input.type, lines: input.lines }, {
+          channel: 'self_order',
+          timezone: c.outlet.timezone,
+          member: null,
+          voucher,
+          reward: null,
+        });
         this.sales.assertTotal(priced.total, input.expectedTotal);
 
         const session = c.table
@@ -177,6 +214,7 @@ export class SelfOrderService implements OnApplicationBootstrap, OnApplicationSh
             selfOrderPointId: p.id,
             customerName: input.customerName,
             customerPhone: input.customerPhone ?? null,
+            customerId: customer?.id ?? null,
             note: input.note ?? null,
             trackToken: newToken(24),
             // pay-first outlets hold the order for the cashier; pay-later outlets cook right away
@@ -185,6 +223,7 @@ export class SelfOrderService implements OnApplicationBootstrap, OnApplicationSh
             gross: BigInt(priced.gross),
             itemDiscount: BigInt(priced.itemDiscount),
             subtotal: BigInt(priced.subtotal),
+            promoDiscount: BigInt(priced.promoDiscount),
             orderDiscount: BigInt(priced.orderDiscount),
             net: BigInt(priced.net),
             service: BigInt(priced.service),
@@ -196,12 +235,22 @@ export class SelfOrderService implements OnApplicationBootstrap, OnApplicationSh
           },
           include: TRACK_INCLUDE,
         });
+        await this.sales.savePromotions(tx, { tenantId: p.tenantId, orderId: order.id, customerId: customer?.id ?? null, userId: null }, priced, voucher, null);
         await this.audit.log(tx, {
           tenantId: p.tenantId,
           action: 'order.created',
           entityType: 'order',
           entityId: order.id,
-          data: { channel: 'self_order', number, code, total: priced.total, point: p.id, table: c.table?.label ?? null },
+          data: {
+            channel: 'self_order',
+            number,
+            code,
+            total: priced.total,
+            point: p.id,
+            table: c.table?.label ?? null,
+            ...(priced.promoDiscount ? { promo: priced.promoDiscount, voucher: voucher?.code ?? null } : {}),
+            ...(customer ? { customerId: customer.id } : {}),
+          },
           ip,
         });
         await this.sales.outbox(tx, p.tenantId, 'order.created', order.id, { outletId: p.outletId, total: priced.total, channel: 'self_order' });
@@ -247,10 +296,18 @@ export class SelfOrderService implements OnApplicationBootstrap, OnApplicationSh
   private async trackOut(tx: Tx, o: TrackOrder) {
     const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: o.tenantId }, select: { name: true, brandColor: true } });
     const pricing = (o.pricing ?? {}) as { kitchenTrigger?: string };
+    const stage = this.stage(o);
+    const settings = await this.menu.settings(tx, o.outletId);
+    const g = stage === 'awaiting_payment' && settings.selfOrderPayOnline ? await this.gateway.forTenant(tx) : null;
+    const payMethods = g ? g.provider.methods.filter((m) => m === 'qris' || m === 'ewallet') : [];
+    const earned = o.customerId
+      ? (await tx.loyaltyEntry.findMany({ where: { orderId: o.id, customerId: o.customerId, kind: { in: ['earn', 'referral'] } }, select: { points: true } })).reduce((a, e) => a + e.points, 0)
+      : null;
+    const pending = o.payments[0];
     return {
       code: o.code,
       number: o.number,
-      stage: this.stage(o),
+      stage,
       paymentStatus: o.paymentStatus,
       fulfillmentStatus: o.fulfillmentStatus,
       kitchenAfterPaid: (pricing.kitchenTrigger ?? 'on_paid') === 'on_paid',
@@ -261,6 +318,7 @@ export class SelfOrderService implements OnApplicationBootstrap, OnApplicationSh
       business: tenant,
       outlet: { name: o.outlet.name, address: o.outlet.address },
       items: o.items.map((i) => ({
+        position: i.position,
         name: i.name,
         qty: i.qty,
         modifiers: ((i.modifiers ?? []) as { name: string }[]).map((m) => m.name),
@@ -268,6 +326,8 @@ export class SelfOrderService implements OnApplicationBootstrap, OnApplicationSh
         status: i.status,
       })),
       subtotal: toNum(o.subtotal),
+      promoDiscount: toNum(o.promoDiscount),
+      promotions: o.promotions.map((p) => ({ name: p.name, amount: toNum(p.amount) })),
       service: toNum(o.service),
       tax: toNum(o.tax),
       total: toNum(o.total),
@@ -275,8 +335,68 @@ export class SelfOrderService implements OnApplicationBootstrap, OnApplicationSh
       expiresAt: o.expiresAt,
       createdAt: o.createdAt,
       completedAt: o.completedAt,
+      member: o.customerId ? { joined: true, pointsEarned: earned } : null,
+      payOnline: payMethods.length ? { methods: payMethods } : null,
+      payment: pending ? this.sales.paymentOut(pending) : null,
+      review: await this.reviews.state(tx, o),
       serverTime: new Date(),
     };
+  }
+
+  /** A guest checks a voucher code before ordering. Wrong codes count against the caller (code guessing). */
+  async guestVoucher(token: string, code: string, ip: string) {
+    await this.limiter.assertAllowed(`so:vbad:${ip}`, 10);
+    await this.limit(`so:voucher:${ip}`, 30, 10 * 60);
+    const p = await this.point(token, ip);
+    return this.db.tenant({ tenantId: p.tenantId }, async (tx) => {
+      const c = await this.context(tx, p);
+      try {
+        const v = await this.promos.checkVoucher(tx, code, { today: clockAt(new Date(), c.outlet.timezone).date });
+        if (v.rule.memberOnly || v.rule.tierIds.length) throw conflict('VOUCHER_MEMBER_ONLY', 'Voucher ini khusus member: tunjukkan di kasir');
+        if (v.row.perCustomerLimit !== null) throw conflict('VOUCHER_MEMBER_ONLY', 'Voucher ini per member: tunjukkan di kasir');
+        if (v.rule.outletIds.length && !v.rule.outletIds.includes(p.outletId)) throw conflict('VOUCHER_NOT_APPLICABLE', 'Voucher tidak berlaku di outlet ini');
+        if (v.rule.channels.length && !v.rule.channels.includes('self_order')) throw conflict('VOUCHER_NOT_APPLICABLE', 'Voucher ini hanya untuk pesanan di kasir');
+        return { code: v.code, rule: { ...v.rule, outletIds: [] } };
+      } catch (e) {
+        await this.limiter.hit(`so:vbad:${ip}`, 15 * 60);
+        throw e;
+      }
+    });
+  }
+
+  /** The order behind a tracking token, or 404 (and the failed guess counts against the caller). */
+  private async byTrack(trackToken: string, ip: string) {
+    const ref = /^[A-Za-z0-9_-]{32}$/.test(trackToken) ? await this.db.system.order.findUnique({ where: { trackToken }, select: { id: true, tenantId: true } }) : null;
+    if (!ref) {
+      await this.limiter.hit(`so:bad:${ip}`, 15 * 60);
+      throw notFound('Pesanan');
+    }
+    return ref;
+  }
+
+  async guestReview(trackToken: string, body: Parameters<ReviewsService['submit']>[2], ip: string) {
+    await this.limit(`so:review:${ip}`, 30, 10 * 60);
+    await this.limiter.assertAllowed(`so:bad:${ip}`, 30);
+    const ref = await this.byTrack(trackToken, ip);
+    return this.db.tenant({ tenantId: ref.tenantId }, async (tx) => {
+      const o = await tx.order.findUniqueOrThrow({ where: { id: ref.id }, include: TRACK_INCLUDE });
+      await this.reviews.submit(tx, o, body, ip);
+      return this.trackOut(tx, await tx.order.findUniqueOrThrow({ where: { id: ref.id }, include: TRACK_INCLUDE }));
+    });
+  }
+
+  async guestPay(trackToken: string, method: 'qris' | 'ewallet', ip: string) {
+    await this.limit(`so:pay:${ip}`, 20, 10 * 60);
+    await this.limiter.assertAllowed(`so:bad:${ip}`, 30);
+    const ref = await this.byTrack(trackToken, ip);
+    await this.db.tenant({ tenantId: ref.tenantId }, async (tx) => {
+      const o = await tx.order.findUniqueOrThrow({ where: { id: ref.id } });
+      const s = await this.menu.settings(tx, o.outletId);
+      if (!s.selfOrderPayOnline) throw conflict('PAY_ONLINE_OFF', 'Pembayaran online tidak tersedia. Silakan bayar di kasir.');
+      if (o.channel !== 'self_order') throw notFound('Pesanan');
+    });
+    await this.sales.guestCharge(ref.tenantId, ref.id, method, ip);
+    return this.track(trackToken, ip);
   }
 
   // ================================================================ cashier
@@ -445,6 +565,8 @@ export class SelfOrderService implements OnApplicationBootstrap, OnApplicationSh
       if (await tx.payment.count({ where: { orderId: id, status: 'pending' } })) return false;
       await tx.order.update({ where: { id }, data: { fulfillmentStatus: 'cancelled', cancelledAt: now, cancelReason: EXPIRED_REASON } });
       await tx.orderItem.updateMany({ where: { orderId: id }, data: { status: 'cancelled' } });
+      await this.promos.release(tx, id);
+      await this.loyalty.onCancelled(tx, id);
       await this.audit.log(tx, { tenantId, action: 'order.expired', entityType: 'order', entityId: id, data: { code: o.code, number: o.number, expiresAt: o.expiresAt.toISOString() } });
       await this.sales.outbox(tx, tenantId, 'order.expired', id, { outletId: o.outletId });
       this.sales.changed(tx, tenantId, o.outletId, id);
