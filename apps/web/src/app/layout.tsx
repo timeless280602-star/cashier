@@ -9,7 +9,12 @@ import './globals.css';
 const plex = localFont({ src: './fonts/IBMPlexSans-Variable-latin.woff2', weight: '400 700', variable: '--font-plex', display: 'swap' });
 const manrope = localFont({ src: './fonts/Manrope-Variable-latin.woff2', weight: '600 800', variable: '--font-manrope', display: 'swap' });
 
-export const metadata: Metadata = { title: { default: 'TENANT OS', template: '%s · TENANT OS' } };
+export const metadata: Metadata = {
+  title: { default: 'TENANT OS', template: '%s · TENANT OS' },
+  manifest: '/manifest.webmanifest',
+  icons: { icon: '/icons/icon-192.png', apple: '/icons/apple-touch-icon.png' },
+  appleWebApp: { capable: true, title: 'TENANT OS', statusBarStyle: 'black-translucent' },
+};
 export const viewport: Viewport = { themeColor: '#202622', width: 'device-width', initialScale: 1 };
 
 // Applies the saved theme before paint so there is no flash of the wrong mode. Light is the default.

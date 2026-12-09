@@ -60,7 +60,6 @@ export class AuthController {
     return { ok: true };
   }
 
-  @AllowMfaPending()
   /** Personal appearance (accent colour, font size, light/dark) and onboarding tours. */
   @Patch('me/preferences')
   @ApiZodBody(preferencesUpdateSchema)
@@ -68,6 +67,7 @@ export class AuthController {
     return this.auth.updatePreferences(auth, b);
   }
 
+  @AllowMfaPending()
   @Get('me')
   me(@Auth() auth: AuthContext) {
     if (auth.mfaPending) return { user: { email: auth.user.email, name: auth.user.name }, mfaPending: true };

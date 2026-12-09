@@ -95,7 +95,10 @@ test('owner onboarding, staff invitation, device PIN login', async ({ browser })
   await shot(page, '09-audit-log');
 
   // dark mode works too (light porcelain is the default)
-  await page.getByRole('button', { name: 'Mode gelap' }).click();
+  await page.getByTestId('look-open').click();
+  await page.getByRole('radio', { name: 'Gelap' }).click();
+  await page.getByTestId('appearance-save').click();
+  await expect(page.locator('html')).toHaveClass(/dark/);
   await page.getByRole('link', { name: 'Staf' }).first().click();
   await expect(page).toHaveURL(/\/app\/staff$/);
   await expect(page.locator('td', { hasText: cashier.email })).toBeVisible();
