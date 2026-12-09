@@ -175,3 +175,112 @@ test('offline cash sales sync exactly once after three disconnects', async ({ br
   await page.keyboard.press('Escape');
   await expect(page.getByText('1 transaksi offline perlu ditinjau.')).toBeHidden();
 });
+
+test('cash drawer session with a serial thermal printer: receipt, drawer pulse, count and difference', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const o = { ...owner, email: `laci8.${stamp}@e2e.test`, business: `Laci Senja ${stamp}` };
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  await page.goto('/register');
+  await page.getByLabel('Nama Anda').fill(o.name);
+  await page.getByLabel('Email').fill(o.email);
+  await page.getByLabel('Password').fill(o.password);
+  await page.getByLabel('Nama bisnis').fill(o.business);
+  await page.getByLabel('Nama outlet pertama (opsional)').fill('Kemang');
+  await page.getByRole('button', { name: 'Buat akun bisnis' }).click();
+  await expect(page.getByRole('heading', { name: 'Ringkasan' })).toBeVisible();
+  const api = page.request;
+  const H = { Origin: new URL(page.url()).origin };
+  expect((await api.post('/api/v1/auth/pin', { data: { pin: PIN }, headers: H })).status()).toBe(200);
+  const cat = await (await api.post('/api/v1/catalog/categories', { data: { name: 'Kopi' }, headers: H })).json();
+  expect((await api.post('/api/v1/catalog/products', { data: { name: 'Kopi Susu', sku: 'KP-01', basePrice: 20_000, categoryId: cat.id }, headers: H })).status()).toBe(201);
+  const me = await (await api.get('/api/v1/auth/me')).json();
+  const dev = await (await api.post('/api/v1/devices', { data: { name: 'Kasir Depan', type: 'pos', outletId: me.tenant.outlets[0].id }, headers: H })).json();
+
+  // a USB-serial thermal printer: the page writes ESC/POS bytes to the port, the test reads them back
+  const c = await browser.newContext({ viewport: { width: 1366, height: 900 } });
+  await c.addInitScript(() => {
+    const w = window as unknown as { __printed: number[] };
+    w.__printed = [];
+    const port: Record<string, unknown> = {
+      writable: null,
+      getInfo: () => ({ usbVendorId: 0x0416, usbProductId: 0x5011 }),
+      open: async () => {
+        port.writable = new WritableStream<Uint8Array>({ write: (chunk) => void w.__printed.push(...Array.from(chunk)) });
+      },
+      close: async () => void (port.writable = null),
+    };
+    Object.defineProperty(navigator, 'serial', { value: { requestPort: async () => port, getPorts: async () => [port] } });
+  });
+  const pos = await c.newPage();
+  const printed = async () => pos.evaluate(() => String.fromCharCode(...(window as unknown as { __printed: number[] }).__printed));
+  await pos.goto('/pos');
+  await pos.getByLabel('Kode aktivasi').fill(dev.activationCode);
+  await pos.getByRole('button', { name: 'Aktifkan' }).click();
+  await pos.getByRole('button', { name: /Sekar Ayu/ }).click();
+  for (const d of PIN) await pos.getByRole('button', { name: d, exact: true }).click();
+  await pos.locator('.pos .tile').first().waitFor();
+
+  // printer: Serial, pick the port, print the receipt by itself after payment, test print
+  await pos.getByTestId('hw-nav').click();
+  await pos.getByTestId('hw-serial').click();
+  await pos.getByTestId('hw-pick').click();
+  await expect(pos.getByTestId('hw-status')).toContainText('Tersambung');
+  await pos.getByRole('switch', { name: /Cetak struk setelah pembayaran/ }).check();
+  await pos.getByTestId('hw-test').click();
+  await expect.poll(printed).toContain('Tes printer');
+  expect(await printed()).toContain('\x1b@'); // ESC @ init
+  await shot(pos, 'e8-06-printer-settings');
+  await pos.keyboard.press('Escape');
+
+  // drawer: open with a float of Rp200.000
+  await pos.getByTestId('drawer-nav').click();
+  await pos.getByTestId('drawer-float').fill('200000');
+  await pos.getByTestId('drawer-open').click();
+  await expect(pos.getByTestId('drawer-expected')).toHaveText('Rp200.000');
+  await pos.keyboard.press('Escape');
+
+  // a cash sale: the receipt prints by itself and the drawer pulses (ESC p 0 25 250)
+  const before = (await printed()).length;
+  await pos.getByRole('group', { name: 'Tipe pesanan' }).getByRole('button', { name: 'Takeaway' }).click();
+  await pos.locator('.pos .tile', { hasText: 'Kopi Susu' }).click();
+  await pos.getByRole('button', { name: 'Bayar Rp22.000' }).click();
+  await pos.getByRole('button', { name: /Uang pas/ }).click();
+  await pos.getByTestId('confirm-pay').click();
+  await expect(pos.getByTestId('receipt-change')).toHaveText('Rp0');
+  await expect.poll(async () => (await printed()).slice(before)).toContain('TOTAL');
+  const slip = (await printed()).slice(before);
+  expect(slip).toContain('\x1bp\x00\x19\xfa');
+  expect(slip).toContain('1x Kopi Susu');
+  expect(slip).toMatch(/\x1dVB/); // cut
+  await pos.keyboard.press('Escape');
+
+  // money out to the safe, then a count that is Rp2.000 short
+  await pos.getByTestId('drawer-nav').click();
+  await expect(pos.getByTestId('drawer-expected')).toHaveText('Rp222.000');
+  await pos.getByLabel('Nominal').fill('100000');
+  await pos.getByLabel('Alasan').fill('Setor siang ke brankas');
+  await pos.getByRole('button', { name: 'Catat' }).click();
+  await expect(pos.getByTestId('drawer-expected')).toHaveText('Rp122.000');
+  await shot(pos, 'e8-07-drawer-open');
+  await pos.getByTestId('drawer-tab-close').click();
+  await pos.getByTestId('drawer-counted').fill('120000');
+  await expect(pos.getByTestId('drawer-variance')).toContainText('Rp2.000');
+  await expect(pos.getByTestId('drawer-close')).toBeDisabled();
+  await pos.getByTestId('drawer-note').fill('Kembalian salah hitung');
+  await shot(pos, 'e8-08-drawer-count');
+  await pos.getByTestId('drawer-close').click();
+  await expect(pos.getByTestId('drawer-closed-variance')).toContainText('Kurang');
+  await expect.poll(printed).toContain('Laporan laci');
+
+  // the office sees the session and the difference went to the journal
+  await page.goto('/app/finance/cash');
+  const sec = page.getByRole('region', { name: 'Sesi laci kasir' });
+  await expect(sec).toContainText('Kasir Depan');
+  await expect(sec).toContainText('−Rp2.000');
+  await sec.getByText('Kasir Depan').click();
+  await expect(sec).toContainText('Setor siang ke brankas');
+  await shot(page, 'e8-09-bo-drawer');
+  const j = await (await api.get('/api/v1/finance/journals?sourceType=cash_drawer')).json();
+  expect(j.items.length).toBeGreaterThanOrEqual(1);
+});

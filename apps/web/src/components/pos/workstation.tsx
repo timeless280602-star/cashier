@@ -36,6 +36,8 @@ import {
   Send,
   QrCode,
   X,
+  Printer,
+  Wallet,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -396,6 +398,10 @@ function AppRail({ onLock }: { onLock: () => void }) {
         </button>
       )}
       <div className="sp" />
+      {x.operator.permissions.includes('pos.drawer') && (
+        <button className="nav" onClick={() => x.setModal({ k: 'drawer' })} {...needsNet} data-testid="drawer-nav" data-tour="pos-drawer"><Wallet size={20} {...IC} />Laci</button>
+      )}
+      <button className="nav" onClick={() => x.setModal({ k: 'hardware' })} data-testid="hw-nav" data-tour="pos-printer"><Printer size={20} {...IC} />Printer</button>
       <button className="nav" onClick={onLock} aria-label="Kunci layar"><Lock size={20} {...IC} />Kunci</button>
       <div className="op" title={x.operator.name}>{initials}</div>
     </nav>

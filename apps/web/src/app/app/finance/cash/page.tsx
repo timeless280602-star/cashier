@@ -2,7 +2,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ArrowRight, Building2, CreditCard, Wallet } from 'lucide-react';
 import Link from 'next/link';
-import { useRef, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { acct, digits, jno, moneyInput, today, type CashAccount, type JournalRow } from '@/lib/finance';
@@ -15,6 +15,8 @@ import { Button } from '@/components/ui/button';
 import { Field, Input, Select } from '@/components/ui/input';
 import { Badge, ErrorState, Skeleton } from '@/components/ui/misc';
 import { cn } from '@/lib/utils';
+import { CASH_MOVEMENT_LABEL } from '@tenant-os/contracts';
+import type { DrawerSession } from '@/components/pos/hardware';
 
 const ICON: Record<string, typeof Wallet> = { CASH: Wallet, PETTY_CASH: Wallet, BANK: Building2, GATEWAY: CreditCard };
 
@@ -98,6 +100,7 @@ export default function CashPage() {
             </ul>
           )}
         </section>
+        <DrawerSessions />
       </div>
       {can(me.data, 'finance.manage') && cash.data && (
         <div className="xl:sticky xl:top-4">
@@ -202,6 +205,81 @@ function TransferForm({ accounts }: { accounts: CashAccount[] }) {
           Catat pindah dana
         </Button>
       </div>
+    </section>
+  );
+}
+
+/** Phase 8: drawer sessions from the tills: float, expected, counted, difference, and every cash movement. */
+function DrawerSessions() {
+  const [open, setOpen] = useState<string | null>(null);
+  const q = useQuery({ queryKey: ['cash-sessions'], queryFn: () => api.get<{ items: DrawerSession[]; total: number }>('/cash/sessions?pageSize=15') });
+  const t = (iso: string | null) => (iso ? new Date(iso).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
+  return (
+    <section aria-label="Sesi laci kasir" className="overflow-hidden rounded-lg border border-border bg-surface" data-tour="fin-drawer">
+      <header className="flex items-baseline justify-between gap-3 border-b border-border px-5 py-4">
+        <div>
+          <h2 className="text-base font-bold">Sesi laci kasir</h2>
+          <p className="text-sm text-muted">Modal awal, uang seharusnya, hasil hitung, dan selisih per perangkat kasir. Selisih otomatis masuk jurnal.</p>
+        </div>
+        {q.data && <span className="text-sm text-muted">{q.data.total} sesi</span>}
+      </header>
+      {q.isLoading ? (
+        <div className="p-5"><Skeleton className="h-24" /></div>
+      ) : q.error ? (
+        <ErrorState message={errorText(q.error)} onRetry={() => q.refetch()} />
+      ) : !q.data?.items.length ? (
+        <p className="px-5 py-6 text-sm text-muted">Belum ada sesi laci. Kasir membuka sesi dari menu Laci di layar kasir (opsional).</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs uppercase tracking-wide text-muted">
+              <tr className="border-b border-border">
+                <th className="px-5 py-2 font-semibold">Kasir</th><th className="px-3 py-2 font-semibold">Dibuka</th><th className="px-3 py-2 font-semibold">Ditutup</th>
+                <th className="px-3 py-2 text-right font-semibold">Seharusnya</th><th className="px-3 py-2 text-right font-semibold">Dihitung</th><th className="px-5 py-2 text-right font-semibold">Selisih</th>
+              </tr>
+            </thead>
+            <tbody>
+              {q.data.items.map((s) => (
+                <Fragment key={s.id}>
+                  <tr className="cursor-pointer border-b border-border hover:bg-sink" onClick={() => setOpen(open === s.id ? null : s.id)} aria-expanded={open === s.id}>
+                    <td className="px-5 py-2.5"><b>{s.device.name}</b><span className="block text-xs text-muted">{s.outlet?.name}</span></td>
+                    <td className="px-3 py-2.5">{t(s.openedAt)}<span className="block text-xs text-muted">{s.openedBy}</span></td>
+                    <td className="px-3 py-2.5">{s.status === 'open' ? <Badge tone="info">Masih buka</Badge> : <>{t(s.closedAt)}<span className="block text-xs text-muted">{s.closedBy}</span></>}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{rp(s.expectedCash)}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{s.countedCash === null ? '—' : rp(s.countedCash)}</td>
+                    <td className={cn('px-5 py-2.5 text-right font-semibold tabular-nums', (s.variance ?? 0) < 0 && 'text-danger', (s.variance ?? 0) > 0 && 'text-warning')}>{s.variance === null ? '—' : s.variance === 0 ? 'Pas' : rp(s.variance)}</td>
+                  </tr>
+                  {open === s.id && (
+                    <tr className="border-b border-border bg-sink/50">
+                      <td colSpan={6} className="px-5 py-3">
+                        <div className="grid gap-1 text-sm sm:grid-cols-3">
+                          <span>Modal awal <b className="tabular-nums">{rp(s.openingFloat)}</b></span>
+                          <span>Penjualan tunai ({s.breakdown.cashPayments}) <b className="tabular-nums">{rp(s.breakdown.cashSales)}</b></span>
+                          <span>Refund tunai <b className="tabular-nums">{rp(s.breakdown.cashRefunds)}</b></span>
+                          <span>Tambah kembalian <b className="tabular-nums">{rp(s.breakdown.floatIn)}</b></span>
+                          <span>Setor <b className="tabular-nums">{rp(s.breakdown.drops)}</b></span>
+                          <span>Keperluan <b className="tabular-nums">{rp(s.breakdown.expenses)}</b></span>
+                        </div>
+                        {s.closeNote && <p className="mt-2 text-sm">Catatan: {s.closeNote}</p>}
+                        {s.movements.length > 0 && (
+                          <ul className="mt-2 divide-y divide-border text-sm">
+                            {s.movements.map((m) => (
+                              <li key={m.id} className="flex justify-between gap-3 py-1.5">
+                                <span>{t(m.createdAt)} · <b>{CASH_MOVEMENT_LABEL[m.kind]}</b> · {m.reason} <span className="text-muted">({m.createdByName}{m.approvedByName ? `, disetujui ${m.approvedByName}` : ''})</span></span>
+                                <span className="tabular-nums">{m.kind === 'no_sale' ? '—' : rp(m.amount)}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </section>
   );
 }

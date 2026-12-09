@@ -24,6 +24,8 @@ import {
 } from '@/lib/sales';
 import { discountLabel, offlineIssue, priceCart } from './cart';
 import { SyncModal } from './sync';
+import { DrawerModal, HardwareModal } from './hardware';
+import { hwSettings, kickDrawer, kitchenLines, printLines, receiptLines } from '@/lib/printer';
 import { usePos, type Approver } from './context';
 import { Art } from './workstation';
 import { SplitModal } from './floor';
@@ -67,6 +69,10 @@ function ModalSwitch() {
       return <SelfOrderModal code={m.code} />;
     case 'member':
       return <MemberModal />;
+    case 'drawer':
+      return <DrawerModal />;
+    case 'hardware':
+      return <HardwareModal />;
     case 'sync':
       return <SyncModal />;
   }
@@ -458,6 +464,7 @@ function QrisWait({ pending, onPaid, onCancel }: { pending: { order: OrderDetail
 // ------------------------------------------------------------ receipt + print
 function ReceiptModal({ order, change }: { order: OrderDetail; change: number | null }) {
   const x = usePos();
+  const qc = useQueryClient();
   const stations = useStationNames(x.dev.outlet.id);
   const [print, setPrint] = useState<'receipt' | 'kitchen' | null>(null);
   useEffect(() => {
@@ -468,6 +475,29 @@ function ReceiptModal({ order, change }: { order: OrderDetail; change: number | 
     }, 50);
     return () => clearTimeout(t);
   }, [print]);
+  /** a thermal printer prints straight away; the browser path opens the print dialog with the CSS slip */
+  const slip = async (kind: 'receipt' | 'kitchen', kick = false) => {
+    try {
+      const st = kind === 'kitchen' && !stations.size ? await qc.fetchQuery(stationsQuery(x.dev.outlet.id)).then((l) => new Map(l.map((s) => [s.id, s.name]))).catch(() => stations) : stations;
+      const lines = kind === 'receipt' ? receiptLines(order, { tenant: x.dev.tenant.name, cashier: x.operator.name }) : kitchenLines(order, st);
+      if (!(await printLines(lines, { kick }))) setPrint(kind);
+    } catch (e) {
+      toast.error(`Printer: ${errMsg(e)}`);
+    }
+  };
+  const auto = useRef(false);
+  useEffect(() => {
+    if (auto.current) return;
+    auto.current = true;
+    const hw = hwSettings();
+    const kick = hw.kickOnCash && change !== null;
+    void (async () => {
+      if (hw.autoReceipt) await slip('receipt', kick);
+      else if (kick) await kickDrawer().catch(() => undefined);
+      if (hw.autoKitchen && hw.transport !== 'browser') await slip('kitchen');
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [pl, pt] = PAYMENT_LABEL[order.paymentStatus];
   const [fl, ft] = FULFILLMENT_LABEL[order.fulfillmentStatus];
   const tone = (t: string) => (t === 'success' ? 'b-ok' : t === 'warning' ? 'b-warn' : t === 'danger' ? 'b-bad' : t === 'info' ? 'b-info' : 'b-neu');
@@ -479,8 +509,8 @@ function ReceiptModal({ order, change }: { order: OrderDetail; change: number | 
       onClose={() => x.setModal(null)}
       foot={
         <>
-          <button className="btn" onClick={() => setPrint('receipt')}><Printer size={16} {...IC} />Cetak struk</button>
-          <button className="btn" onClick={() => setPrint('kitchen')}><Printer size={16} {...IC} />Tiket dapur</button>
+          <button className="btn" onClick={() => void slip('receipt')} data-testid="print-receipt"><Printer size={16} {...IC} />Cetak struk</button>
+          <button className="btn" onClick={() => void slip('kitchen')}><Printer size={16} {...IC} />Tiket dapur</button>
           <span style={{ flex: 1 }} />
           <button className="btn pri" data-af onClick={() => x.setModal(null)}>Pesanan baru</button>
         </>
@@ -522,12 +552,13 @@ function ReceiptModal({ order, change }: { order: OrderDetail; change: number | 
 }
 
 /** Station names for kitchen tickets (one ticket per station). */
+const stationsQuery = (outletId: string) => ({
+  queryKey: ['pos-stations', outletId],
+  queryFn: () => api.get<{ id: string; name: string; status: string }[]>(`/stations?outletId=${outletId}`),
+  staleTime: 5 * 60_000,
+});
 function useStationNames(outletId: string) {
-  const q = useQuery({
-    queryKey: ['pos-stations', outletId],
-    queryFn: () => api.get<{ id: string; name: string; status: string }[]>(`/stations?outletId=${outletId}`),
-    staleTime: 5 * 60_000,
-  });
+  const q = useQuery(stationsQuery(outletId));
   return new Map((q.data ?? []).map((s) => [s.id, s.name]));
 }
 

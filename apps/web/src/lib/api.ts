@@ -43,11 +43,11 @@ export async function reach(input: string, init: RequestInit): Promise<Response>
   return res;
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, extra?: Record<string, string>): Promise<T> {
   const res = await reach(`/api/v1${path}`, {
     method,
     credentials: 'same-origin',
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    headers: body !== undefined ? { 'Content-Type': 'application/json', ...extra } : extra,
     body: body !== undefined ? JSON.stringify(body) : undefined,
     cache: 'no-store',
   });
@@ -67,7 +67,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 export const api = {
   get: <T>(p: string) => request<T>('GET', p),
-  post: <T>(p: string, b?: unknown) => request<T>('POST', p, b ?? {}),
+  post: <T>(p: string, b?: unknown, headers?: Record<string, string>) => request<T>('POST', p, b ?? {}, headers),
   patch: <T>(p: string, b: unknown) => request<T>('PATCH', p, b),
   put: <T>(p: string, b: unknown) => request<T>('PUT', p, b),
   del: <T>(p: string) => request<T>('DELETE', p),

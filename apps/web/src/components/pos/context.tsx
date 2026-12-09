@@ -27,6 +27,8 @@ export type Modal =
   | { k: 'selforders'; code?: string }
   | { k: 'member' }
   | { k: 'sync' }
+  | { k: 'drawer' }
+  | { k: 'hardware' }
   | null;
 
 export interface PosX {
