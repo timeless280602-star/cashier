@@ -174,3 +174,48 @@
 @keyframes gpulse{50%{transform:scale(1.02)}}
 @media (prefers-reduced-motion:reduce){.gst *{animation:none!important}}
 @media (min-width:600px){.gst .wrap{border-left:1px solid var(--line);border-right:1px solid var(--line);min-height:100dvh;background:var(--canvas)}.gst{background:var(--band)}}
+
+/* ---------------------------------------------------------------- Phase 6: promos, voucher, points, pay, reviews */
+.gst .promos{list-style:none;margin:0;padding:10px 14px;display:flex;gap:8px;overflow-x:auto;background:var(--surf);border-bottom:1px solid var(--line);scrollbar-width:none}
+.gst .promos li{flex:none;display:flex;gap:8px;align-items:flex-start;padding:8px 12px;border-radius:8px;border:1px solid color-mix(in srgb,var(--copper) 45%,var(--line));background:color-mix(in srgb,var(--copper) 8%,var(--surf));max-width:260px}
+.gst .promos li .ic{color:var(--primary);margin-top:2px}
+.gst .promos b{display:block;font-size:14px;line-height:1.25}
+.gst .promos small{display:block;font-size:12px;color:var(--ink2)}
+.gst .item .rate{display:inline-flex;align-items:center;gap:3px;margin-top:4px;font-size:12px;font-weight:700;color:var(--copper)}
+.gst .item .rate small{color:var(--ink2);font-weight:500}
+.gst .ledger .save span{color:var(--success-text)!important;font-weight:600}
+.gst .vch{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:0 12px;border:1px dashed var(--edge);border-radius:6px;color:var(--ink2);font-weight:600;text-align:left}
+.gst .vch.on{border-style:solid;border-color:var(--success-text);background:var(--success-bg);color:var(--success-text)}
+.gst .vch.on.bad{border-color:var(--warning-text);background:var(--warning-bg);color:var(--warning-text)}
+.gst .vch span{flex:1;display:grid}
+.gst .vch small{font-weight:500;font-size:12px}
+.gst .vch button{width:36px;height:36px;display:grid;place-items:center}
+.gst .vform{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.gst .vform .field{font-family:var(--font-display);font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.gst .join{border:1px solid var(--line);border-radius:8px;background:var(--surf)}
+.gst .join.on{border-color:var(--copper)}
+.gst .jrow{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:10px;align-items:start;padding:12px}
+.gst .jrow input{width:20px;height:20px;margin:1px 0 0;accent-color:var(--primary)}
+.gst .jrow b{display:flex;gap:6px;align-items:center;font-size:14px}
+.gst .jrow small{display:block;font-size:12px;color:var(--ink2);line-height:1.4}
+.gst .jrow .pts{font:800 16px var(--font-display);color:var(--copper)}
+.gst .jx{display:grid;gap:2px;padding:0 0 12px;border-top:1px solid var(--line)}
+.gst .jx .jrow{padding:10px 12px 2px}
+.gst .jx .lab,.gst .jx>small{margin:8px 12px 0}
+.gst .payon{display:grid;gap:10px;justify-items:center;padding:14px 18px 16px;border-top:1px dashed var(--line);text-align:center}
+.gst .payon .lbl{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2)}
+.gst .payon .payb{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%}
+.gst .payon .payb .btn:only-child{grid-column:1/-1}
+.gst .payon .qris{width:220px;height:220px;border-radius:8px;border:1px solid var(--line);background:#fff;padding:6px}
+.gst .memb{display:flex;gap:10px;align-items:flex-start;margin:14px 14px 0;padding:12px 14px;border-radius:10px;background:color-mix(in srgb,var(--copper) 10%,var(--surf));border:1px solid color-mix(in srgb,var(--copper) 40%,var(--line));font-size:14px}
+.gst .memb .ic{color:var(--copper);margin-top:1px}
+.gst .review{display:grid;gap:10px;padding:16px}
+.gst .review h2{margin:0;font-size:18px}
+.gst .review p{margin:0}
+.gst .rlist{list-style:none;margin:0;padding:0;display:grid}
+.gst .rlist li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.gst .rlist li .field{grid-column:1/-1;height:44px}
+.gst .rstars{display:inline-flex;gap:2px;color:var(--line);vertical-align:middle}
+.gst .rstars .on{color:var(--copper)}
+.gst .rstars button{width:36px;height:40px;display:grid;place-items:center;color:var(--edge)}
+.gst .rstars button.on{color:var(--copper)}

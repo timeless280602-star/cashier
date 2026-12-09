@@ -1,11 +1,11 @@
 'use client';
 import { useQuery } from '@tanstack/react-query';
-import { Bell, Check, Clock, Plus, Store, XCircle } from 'lucide-react';
+import { Bell, Check, Clock, ExternalLink, Gift, Plus, QrCode, Smartphone, Star, Store, XCircle } from 'lucide-react';
 import QRCode from 'qrcode';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '@/lib/api';
-import { myOrders, type Stage, type TrackView } from '@/lib/guest';
+import { myOrders, type GuestReviewState, type Stage, type TrackView } from '@/lib/guest';
 import { orderNo, rp } from '@/lib/sales';
 
 const IC = { strokeWidth: 1.9, 'aria-hidden': true, className: 'ic' } as const;
@@ -99,7 +99,7 @@ export function TrackPage({ token }: { token: string }) {
   const steps = (o.kitchenAfterPaid
     ? [
         { k: 'placed', label: 'Pesanan terkirim', sub: `${hhmm(o.createdAt)} · ${o.customerName ?? ''}` },
-        { k: 'paid', label: 'Bayar di kasir', sub: paid ? 'Lunas' : 'Tunjukkan kode di atas' },
+        { k: 'paid', label: o.payOnline ? 'Bayar' : 'Bayar di kasir', sub: paid ? 'Lunas' : o.payOnline ? 'Dari HP, atau tunjukkan kode di kasir' : 'Tunjukkan kode di atas' },
         { k: 'cook', label: 'Sedang dibuat', sub: 'Dapur dan bar menyiapkan pesanan' },
         { k: 'ready', label: o.tableLabel && o.type === 'dine_in' ? `Siap, diantar ke Meja ${o.tableLabel}` : 'Siap diambil', sub: 'Kami panggil nama Anda' },
       ]
@@ -159,7 +159,8 @@ export function TrackPage({ token }: { token: string }) {
               <span className="muted" style={{ fontSize: 13 }}>Pesanan {orderNo(o.number)} · atas nama {o.customerName}</span>
             </div>
             <div className="perf" aria-hidden />
-            <div className="due"><span>{o.due < o.total ? 'Sisa bayar' : 'Total bayar di kasir'}</span><b>{rp(o.due)}</b></div>
+            <div className="due"><span>{o.due < o.total ? 'Sisa bayar' : o.payOnline ? 'Total bayar' : 'Total bayar di kasir'}</span><b>{rp(o.due)}</b></div>
+            {awaiting && o.payOnline && <PayOnline token={token} o={o} onChange={() => q.refetch()} />}
             {left !== null && awaiting && (
               <div className={`clock${left < 3 * 60_000 ? ' hot' : ''}`} role="timer" aria-live="off">
                 <span><Clock size={14} {...IC} /> Bayar sebelum {hhmm(o.expiresAt!)}</span>
@@ -204,15 +205,177 @@ export function TrackPage({ token }: { token: string }) {
         </ul>
         <div className="ledger" style={{ borderTop: '1px solid var(--line)' }}>
           <div><span>Subtotal</span><span className="num">{rp(o.subtotal)}</span></div>
+          {(o.promotions ?? []).map((p, i) => (
+            <div key={i} className="save"><span><PromoName name={p.name} /></span><span className="num">−{rp(p.amount)}</span></div>
+          ))}
           {o.service > 0 && <div><span>Service</span><span className="num">{rp(o.service)}</span></div>}
           {o.tax > 0 && <div><span>Pajak</span><span className="num">{rp(o.tax)}</span></div>}
           <div className="tot"><span>Total</span><span className="num">{rp(o.total)}</span></div>
         </div>
       </section>
+      {o.member?.joined && !over && (
+        <div className="memb" role="status">
+          <Gift size={18} {...IC} />
+          <span>
+            {o.member.pointsEarned ? (
+              <><b>+{o.member.pointsEarned} poin</b> masuk ke nomor Anda. Tukar di kasir pada kunjungan berikutnya.</>
+            ) : (
+              <>Nomor Anda terdaftar untuk poin. <b>Poin masuk setelah pesanan lunas.</b></>
+            )}
+          </span>
+        </div>
+      )}
+      {o.review && !over && <ReviewCard token={token} items={o.items} review={o.review} onDone={() => q.refetch()} />}
       {point && !over && (
         <p style={{ textAlign: 'center', margin: '18px 0 0' }}><Link className="btn ghost" href={`/o/${point}`}><Plus size={16} {...IC} />Tambah pesanan lain</Link></p>
       )}
       <p className="foot" style={{ paddingBottom: 0 }}>Simpan halaman ini untuk melihat status. Halaman diperbarui otomatis.</p>
     </div>
+  );
+}
+
+// ------------------------------------------------------------ pay from the phone
+function PayOnline({ token, o, onChange }: { token: string; o: TrackView; onChange: () => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState('');
+  const [img, setImg] = useState('');
+  const p = o.payment && o.payment.status === 'pending' ? o.payment : null;
+  useEffect(() => {
+    if (p?.display?.kind === 'qr') QRCode.toDataURL(p.display.value, { margin: 1, width: 352 }).then(setImg, () => setImg(''));
+    else setImg('');
+  }, [p?.display?.kind, p?.display?.value]);
+  const start = async (method: 'qris' | 'ewallet') => {
+    setBusy(method);
+    setErr('');
+    try {
+      await api.post(`/public/track/${token}/pay`, { method });
+      onChange();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Pembayaran belum bisa dimulai');
+    } finally {
+      setBusy(null);
+    }
+  };
+  if (p?.display)
+    return (
+      <div className="payon">
+        {p.display.kind === 'redirect' ? (
+          <a className="btn pri blk" href={p.display.value} target="_blank" rel="noopener noreferrer"><ExternalLink size={18} {...IC} />Buka aplikasi pembayaran</a>
+        ) : p.display.kind === 'va' ? (
+          <p>Transfer ke virtual account <b className="num">{p.display.value}</b></p>
+        ) : (
+          <>
+            <span className="lbl">Scan QRIS dengan e-wallet atau m-banking</span>
+            {(img || p.display.kind === 'qr_image') && <img className="qris" src={p.display.kind === 'qr_image' ? p.display.value : img} alt="QRIS pembayaran" />}
+          </>
+        )}
+        <small className="muted">Halaman ini berubah otomatis setelah pembayaran diterima{p.expiresAt ? `; QR berlaku sampai ${hhmm(p.expiresAt)}` : ''}.</small>
+      </div>
+    );
+  return (
+    <div className="payon">
+      <span className="lbl">Bayar dari HP, tanpa antre di kasir</span>
+      <div className="payb">
+        {o.payOnline!.methods.includes('qris') && (
+          <button className="btn pri" disabled={!!busy} onClick={() => start('qris')}><QrCode size={18} {...IC} />{busy === 'qris' ? 'Menyiapkan…' : 'Bayar QRIS'}</button>
+        )}
+        {o.payOnline!.methods.includes('ewallet') && (
+          <button className="btn" disabled={!!busy} onClick={() => start('ewallet')}><Smartphone size={18} {...IC} />{busy === 'ewallet' ? 'Menyiapkan…' : 'E-wallet'}</button>
+        )}
+      </div>
+      {err && <div className="err" role="alert">{err}</div>}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ reviews
+function Rate({ value, onChange, label }: { value: number; onChange?: (n: number) => void; label: string }) {
+  return (
+    <span className="rstars" role={onChange ? 'radiogroup' : undefined} aria-label={label}>
+      {[1, 2, 3, 4, 5].map((n) =>
+        onChange ? (
+          <button key={n} type="button" role="radio" aria-checked={value === n} aria-label={`${n} bintang`} className={n <= value ? 'on' : ''} onClick={() => onChange(n)}>
+            <Star size={26} strokeWidth={1.6} fill={n <= value ? 'currentColor' : 'none'} aria-hidden />
+          </button>
+        ) : (
+          <Star key={n} size={16} strokeWidth={1.6} fill={n <= value ? 'currentColor' : 'none'} className={n <= value ? 'on' : ''} aria-hidden />
+        ),
+      )}
+    </span>
+  );
+}
+
+function ReviewCard({ token, items, review, onDone }: { token: string; items: TrackView['items']; review: GuestReviewState; onDone: () => void }) {
+  const [rates, setRates] = useState<Record<number, number>>({});
+  const [comments, setComments] = useState<Record<number, string>>({});
+  const [overall, setOverall] = useState(0);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const live = items.filter((i) => i.status !== 'cancelled');
+  if (review.submitted)
+    return (
+      <section className="card review" aria-label="Ulasan Anda">
+        <h2 className="h">Terima kasih atas ulasannya</h2>
+        {review.overall && <p><Rate value={review.overall.rating} label="Nilai kunjungan" /> {review.overall.comment && <span className="muted">“{review.overall.comment}”</span>}</p>}
+        <ul className="rlist">
+          {review.items.map((r) => (
+            <li key={r.position}><span>{items.find((i) => i.position === r.position)?.name}</span><Rate value={r.rating} label="Nilai" /></li>
+          ))}
+        </ul>
+      </section>
+    );
+  if (!review.open) return review.reason && !review.reason.startsWith('Ulasan dibuka setelah pesanan lunas') ? <p className="foot" style={{ padding: '16px 18px 0' }}>{review.reason}</p> : null;
+  const send = async () => {
+    const body = {
+      overall: overall ? { rating: overall, comment: text.trim() || null } : null,
+      items: live.filter((i) => rates[i.position]).map((i) => ({ position: i.position, rating: rates[i.position]!, comment: comments[i.position]?.trim() || null })),
+    };
+    if (!body.overall && !body.items.length) return setErr('Beri bintang untuk setidaknya satu menu.');
+    setBusy(true);
+    setErr('');
+    try {
+      await api.post(`/public/track/${token}/review`, body);
+      onDone();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Ulasan gagal dikirim');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="card review" aria-label="Beri ulasan">
+      <h2 className="h">Bagaimana pesanan Anda?</h2>
+      <p className="muted">Satu kali per pesanan. Bantu kami membuat menu yang lebih enak.</p>
+      <ul className="rlist">
+        {live.map((i) => (
+          <li key={i.position}>
+            <span>{i.name}</span>
+            <Rate value={rates[i.position] ?? 0} label={`Nilai ${i.name}`} onChange={(n) => setRates((r) => ({ ...r, [i.position]: n }))} />
+            {rates[i.position] ? (
+              <input className="field" maxLength={300} placeholder={rates[i.position]! <= 2 ? 'Apa yang kurang?' : 'Komentar (opsional)'} value={comments[i.position] ?? ''} onChange={(e) => setComments((c) => ({ ...c, [i.position]: e.target.value }))} />
+            ) : null}
+          </li>
+        ))}
+        <li>
+          <span><b>Kunjungan secara umum</b></span>
+          <Rate value={overall} label="Nilai kunjungan" onChange={setOverall} />
+          {overall ? <input className="field" maxLength={500} placeholder="Pelayanan, suasana, waktu tunggu…" value={text} onChange={(e) => setText(e.target.value)} /> : null}
+        </li>
+      </ul>
+      {err && <div className="err" role="alert">{err}</div>}
+      <button className="btn pri blk" disabled={busy} onClick={send}>{busy ? 'Mengirim…' : 'Kirim ulasan'}</button>
+    </section>
+  );
+}
+
+/** "Kampanye Instagram Rp10.000 (IG-3HFB6D)": keep the voucher code on one line. */
+function PromoName({ name }: { name: string }) {
+  const m = /^(.*) \(([^()]+)\)$/.exec(name);
+  if (!m) return <>{name}</>;
+  return (
+    <>
+      {m[1]} <span style={{ whiteSpace: 'nowrap' }}>({m[2]})</span>
+    </>
   );
 }

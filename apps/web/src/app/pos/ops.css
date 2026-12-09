@@ -167,3 +167,48 @@
   .pos .soq-row .badge{grid-column:2/4;justify-self:start}
   .pos .soq-find{grid-template-columns:minmax(0,1fr) auto}
 }
+
+/* ---------------------------------------------------------------- Phase 6: member, voucher, reward */
+.pos .mbr{display:grid;gap:8px}
+.pos .mbr-card{display:grid;grid-template-columns:36px minmax(0,1fr) auto auto auto;align-items:center;gap:10px;padding:8px 8px 8px 10px;border:1px solid var(--line);border-left:3px solid var(--copper);border-radius:6px;background:var(--raised)}
+.pos .mbr-av{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--shell);color:var(--sink);font-family:var(--font-display);font-weight:800;font-size:13px;letter-spacing:.02em}
+.pos .mbr-who{display:grid;min-width:0;line-height:1.25}
+.pos .mbr-who b{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pos .mbr-who small{font-size:12px;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pos .mbr-pts{display:grid;justify-items:end;line-height:1.1}
+.pos .mbr-pts b{font-family:var(--font-display);font-weight:800;font-size:18px}
+.pos .mbr-pts small{font-size:11px;color:var(--ink2);text-transform:uppercase;letter-spacing:.06em}
+.pos .mbr-x{width:32px;height:32px;display:grid;place-items:center;border-radius:6px;color:var(--ink2)}
+.pos .mbr-x:hover{background:var(--band);color:var(--ink)}
+.pos .mbr-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pos .mbr-acts:empty{display:none}
+.pos .mbr-chip{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 4px 0 10px;border-radius:6px;background:var(--infob);color:var(--info);font-size:13px;font-weight:600;max-width:100%}
+.pos .mbr-chip.ok{background:var(--okb);color:var(--ok)}
+.pos .mbr-chip b{font-family:var(--font-display);letter-spacing:.06em}
+.pos .mbr-chip button{width:28px;height:28px;display:grid;place-items:center;border-radius:4px}
+.pos .mbr-chip button:hover{background:rgba(0,0,0,.06)}
+.pos .mbr-v{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center}
+.pos .mbr-v .field{height:40px;font-family:var(--font-display);font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.pos .mbr-v .field::placeholder{font-family:var(--font-sans);font-weight:400;letter-spacing:0;text-transform:none}
+.pos .mbr-rw{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.pos .mbr-rw li+li{border-top:1px solid var(--line)}
+.pos .mbr-rw button{width:100%;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 12px;text-align:left;background:var(--surf)}
+.pos .mbr-rw button:hover:not(:disabled){background:var(--raised)}
+.pos .mbr-rw button:disabled{opacity:.5;cursor:not-allowed}
+.pos .mbr-rw span{display:grid}
+.pos .mbr-rw small{font-size:12px;color:var(--ink2)}
+.pos .mbr-rw .num{font-weight:700;white-space:nowrap}
+.pos .ledger .mbr-earn{color:var(--copper);font-weight:600}
+.pos .mbm{display:grid;gap:0}
+.pos .mbm .search{padding:14px 16px 10px}
+.pos .mbm .search .ic{left:28px}
+.pos .mbm-hint{margin:0;padding:6px 16px 16px;font-size:13px}
+.pos .mbm-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.pos .mbm-list li{border-bottom:1px solid var(--line)}
+.pos .mbm-list button{width:100%;display:grid;grid-template-columns:36px minmax(0,1fr) auto 24px;align-items:center;gap:12px;padding:10px 16px;text-align:left;background:var(--surf)}
+.pos .mbm-list button:hover{background:var(--raised)}
+.pos .mbm-form{display:grid;gap:12px;padding:16px}
+.pos .mbm-form label{display:grid;gap:4px;font-size:13px;font-weight:600}
+.pos .mbm-form label.mbm-check{grid-template-columns:22px minmax(0,1fr);align-items:start;font-weight:400;font-size:14px;line-height:1.4;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--raised)}
+.pos .mbm-check input{width:20px;height:20px;margin-top:1px;accent-color:var(--act)}
+.pos .mbm-foot{display:flex;justify-content:flex-end;gap:8px;padding-top:4px}

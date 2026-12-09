@@ -157,7 +157,11 @@ test('stations, floor, table rounds to the Bar screen in real time, pay and clos
   await pos.getByRole('button', { name: /Uang pas/ }).click();
   await pos.getByTestId('confirm-pay').click();
   await expect(pos.getByTestId('receipt-change')).toHaveText('Rp0');
-  await pos.keyboard.press('Escape');
+  // under two workers the receipt sometimes stayed open after one Escape: close it until no overlay is left
+  await expect(async () => {
+    await pos.keyboard.press('Escape');
+    await expect(pos.locator('.ov')).toHaveCount(0, { timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
   await pos.getByRole('button', { name: /^Meja A1,/ }).click();
   await expect(pos.getByTestId('table-due')).toHaveText('Rp0');
   await pos.getByRole('button', { name: 'Tutup meja' }).click();

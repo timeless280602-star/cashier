@@ -1,4 +1,5 @@
-import type { ModifierGroupDef, OrderType, PricingSettings } from '@tenant-os/domain';
+import type { ModifierGroupDef, OrderType, PricingSettings, PromoRule } from '@tenant-os/domain';
+import type { PaymentRow } from '@/lib/sales';
 
 /** What a table/counter QR shows the guest (GET /public/so/:token). */
 export interface GuestMenu {
@@ -11,6 +12,14 @@ export interface GuestMenu {
   pricing: PricingSettings;
   categories: { id: string; name: string }[];
   products: GuestProduct[];
+  /** Phase 6 */
+  timezone: string;
+  /** automatic promotions open to every guest (member-only and voucher-only ones are never listed) */
+  promotions: PromoRule[];
+  loyalty: { enabled: boolean; earnPer: number; referralEnabled: boolean };
+  /** the guest may pay from the phone (QRIS / e-wallet through the business's gateway) */
+  payOnline: boolean;
+  payMethods: ('qris' | 'ewallet')[];
 }
 export interface GuestProduct {
   id: string;
@@ -21,6 +30,7 @@ export interface GuestProduct {
   price: number;
   isAvailable: boolean;
   groups: (ModifierGroupDef & { options: (ModifierGroupDef['options'][number] & { isDefault?: boolean })[] })[];
+  rating?: { avg: number; count: number } | null;
 }
 
 export type Stage = 'awaiting_payment' | 'queued' | 'preparing' | 'ready' | 'completed' | 'expired' | 'cancelled';
@@ -38,8 +48,14 @@ export interface TrackView {
   note: string | null;
   business: { name: string; brandColor: string };
   outlet: { name: string; address: string | null };
-  items: { name: string; qty: number; modifiers: string[]; note: string | null; status: 'pending' | 'preparing' | 'ready' | 'cancelled' }[];
+  items: { position: number; name: string; qty: number; modifiers: string[]; note: string | null; status: 'pending' | 'preparing' | 'ready' | 'cancelled' }[];
   subtotal: number;
+  promoDiscount?: number;
+  promotions?: { name: string; amount: number }[];
+  member?: { joined: boolean; pointsEarned: number | null } | null;
+  payOnline?: { methods: ('qris' | 'ewallet')[] } | null;
+  payment?: PaymentRow | null;
+  review?: GuestReviewState;
   service: number;
   tax: number;
   total: number;
@@ -50,6 +66,14 @@ export interface TrackView {
   serverTime: string;
   trackToken?: string;
   replayed?: boolean;
+}
+
+export interface GuestReviewState {
+  open: boolean;
+  reason: string | null;
+  submitted: boolean;
+  overall: { rating: number; comment: string | null } | null;
+  items: { position: number; rating: number; comment: string | null }[];
 }
 
 // ---------------------------------------------------------------- this phone's recent orders

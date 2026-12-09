@@ -1,7 +1,8 @@
 'use client';
 import { useQuery } from '@tanstack/react-query';
-import { priceOrder, PricingError, problemMessage, resolveSelection } from '@tenant-os/domain';
-import { AlertTriangle, ArrowRight, Check, Clock, Minus, Plus, Receipt, ShoppingBag, Store, X } from 'lucide-react';
+import { clockAt, normalizePhone, pointsEarned, priceOrder, PricingError, PROMO_BLOCK_TEXT, promoBlock, problemMessage, resolveSelection, type PricingResult, type PromoRule } from '@tenant-os/domain';
+import { AlertTriangle, ArrowRight, Check, Clock, Gift, Minus, Plus, Receipt, ShoppingBag, Star, Store, Tag, Ticket, X } from 'lucide-react';
+import { promoValue } from '@/lib/customers';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError } from '@/lib/api';
@@ -16,6 +17,30 @@ interface Line {
   optionIds: string[];
   qty: number;
   note: string;
+}
+
+/**
+ * Prices the guest's cart with the promotions the page was given (and a voucher's promotion), exactly as the
+ * server will for a self-order: channel self_order, no member (a typed phone number is not verified).
+ */
+function guestPrice(m: GuestMenu, type: 'dine_in' | 'takeaway', lines: { productId: string; unitPrice: number; qty: number }[], voucher: { code: string; rule: PromoRule } | null): { r: PricingResult; voucherIssue: string | null } | null {
+  if (!lines.length) return null;
+  const cat = new Map(m.products.map((p) => [p.id, p.categoryId]));
+  const rules = [...(m.promotions ?? []).filter((r) => r.id !== voucher?.rule.id), ...(voucher ? [voucher.rule] : [])];
+  const ctx = { outletId: '', channel: 'self_order' as const, type, clock: clockAt(new Date(), m.timezone || 'Asia/Jakarta'), member: null, voucherPromoId: voucher?.rule.id ?? null };
+  const metas = lines.map((l) => ({ productId: l.productId, categoryId: cat.get(l.productId) ?? null }));
+  try {
+    const r = priceOrder({ type, lines: lines.map((l) => ({ unitPrice: l.unitPrice, qty: l.qty })), promo: rules.length ? { rules, ctx, lines: metas } : null }, m.pricing);
+    let voucherIssue: string | null = null;
+    if (voucher && !r.promotions.some((p) => p.promotionId === voucher.rule.id)) {
+      const block = promoBlock(voucher.rule, ctx, r.lines.map((l, i) => ({ ...metas[i]!, unitPrice: lines[i]!.unitPrice, qty: lines[i]!.qty, base: l.gross - l.itemDiscount })), r.subtotal);
+      voucherIssue = block ? PROMO_BLOCK_TEXT[block] : 'Voucher tidak memberi potongan untuk pesanan ini';
+    }
+    return { r, voucherIssue };
+  } catch (e) {
+    if (e instanceof PricingError) return null;
+    throw e;
+  }
 }
 
 const initials = (s: string) => s.split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
@@ -99,12 +124,7 @@ export function GuestMenuPage({ token }: { token: string }) {
     });
     setPick(null);
   };
-  let preview: { total: number } | null = null;
-  try {
-    preview = lines.length ? priceOrder({ type: m.orderTypes[0]!, lines: lines.map((l) => ({ unitPrice: unit(l), qty: l.qty })) }, m.pricing) : null;
-  } catch {
-    preview = null;
-  }
+  const preview = guestPrice(m, m.orderTypes[0]!, lines.map((l) => ({ productId: l.productId, unitPrice: unit(l), qty: l.qty })), null)?.r ?? null;
 
   return (
     <div className="wrap">
@@ -125,6 +145,23 @@ export function GuestMenuPage({ token }: { token: string }) {
           <button className="mine" onClick={() => router.push(`/t/${myOrders()[0]!.track}`)}><ShoppingBag size={14} {...IC} />Pesanan saya</button>
         )}
       </header>
+      {(m.promotions?.length ?? 0) > 0 && (
+        <ul className="promos" aria-label="Promo">
+          {m.promotions.map((p) => (
+            <li key={p.id}>
+              <Tag size={16} {...IC} />
+              <span>
+                <b>{p.name}</b>
+                <small>
+                  {promoValue(p)}
+                  {p.timeStart && p.timeEnd ? ` · ${p.timeStart}–${p.timeEnd}` : ''}
+                  {p.minSubtotal ? ` · min. ${rp(p.minSubtotal)}` : ''}
+                </small>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
 
       <nav className="cats" aria-label="Kategori">
         {sections.map((s) => (
@@ -155,6 +192,9 @@ export function GuestMenuPage({ token }: { token: string }) {
                       <span className="nm">{p.name}</span>
                       {p.description && <span className="ds">{p.description}</span>}
                       <span className="pr" style={{ display: 'block' }}>{rp(p.price)}{from && <small>+ pilihan</small>}</span>
+                      {p.rating && p.rating.count >= 3 && (
+                        <span className="rate" aria-label={`Nilai ${p.rating.avg} dari 5, ${p.rating.count} ulasan`}><Star size={12} {...IC} fill="currentColor" />{p.rating.avg.toLocaleString('id-ID', { minimumFractionDigits: 1 })} <small>({p.rating.count})</small></span>
+                      )}
                       {!p.isAvailable && <span className="soldout">Habis</span>}
                     </span>
                     <span className="ph">
@@ -332,6 +372,11 @@ function Checkout({
   const [note, setNote] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [voucher, setVoucher] = useState<{ code: string; rule: PromoRule } | null>(null);
+  const [join, setJoin] = useState(false);
+  const [consent, setConsent] = useState(false);
+  const [marketing, setMarketing] = useState(false);
+  const [referral, setReferral] = useState('');
   const ref = useRef(newKey());
   useEffect(() => {
     const g = savedGuest();
@@ -341,14 +386,12 @@ function Checkout({
   // any change to the order is a new submission
   useEffect(() => {
     ref.current = newKey();
-  }, [lines, type, name, phone, note]);
+  }, [lines, type, name, phone, note, voucher, join, marketing, referral]);
 
-  let priced: ReturnType<typeof priceOrder> | null = null;
-  try {
-    priced = lines.length ? priceOrder({ type, lines: lines.map((l) => ({ unitPrice: unit(l), qty: l.qty })) }, m.pricing) : null;
-  } catch (e) {
-    if (!(e instanceof PricingError)) throw e;
-  }
+  const pricedX = guestPrice(m, type, lines.map((l) => ({ productId: l.productId, unitPrice: unit(l), qty: l.qty })), voucher);
+  const priced = pricedX?.r ?? null;
+  const loyal = m.loyalty?.enabled;
+  const points = loyal && join && priced ? pointsEarned(priced.net, m.loyalty) : 0;
   const modText = (l: Line) => {
     const p = byId.get(l.productId);
     if (!p) return '';
@@ -357,6 +400,9 @@ function Checkout({
   const submit = async () => {
     setErr('');
     if (!name.trim()) return setErr('Isi nama supaya kasir bisa memanggil Anda.');
+    if (join && !normalizePhone(phone)) return setErr('Isi nomor HP yang benar untuk mengumpulkan poin.');
+    if (join && !consent) return setErr('Centang persetujuan supaya nomor Anda bisa disimpan untuk poin.');
+    if (pricedX?.voucherIssue) return setErr(`Voucher ${voucher!.code} belum berlaku: ${pricedX.voucherIssue.toLowerCase()}.`);
     if (!priced) return;
     setBusy(true);
     try {
@@ -368,12 +414,17 @@ function Checkout({
         note: note.trim() || null,
         lines: lines.map((l) => ({ productId: l.productId, qty: l.qty, optionIds: l.optionIds, note: l.note || null })),
         expectedTotal: priced.total,
+        ...(voucher ? { voucherCode: voucher.code } : {}),
+        ...(loyal && join ? { joinMember: true, marketingOptIn: marketing, ...(referral.trim() ? { referralCode: referral.trim().toUpperCase() } : {}) } : {}),
       });
       saveGuest({ name: name.trim(), phone: phone.trim() });
       if (navigator.vibrate) navigator.vibrate(30);
       onDone(o);
     } catch (e) {
-      if (e instanceof ApiError && ['TOTAL_MISMATCH', 'PRODUCT_SOLD_OUT', 'PRODUCT_NOT_SOLD_HERE', 'INVALID_MODIFIERS'].includes(e.code)) {
+      if (e instanceof ApiError && /^VOUCHER_/.test(e.code ?? '')) {
+        setVoucher(null);
+        setErr(e.message);
+      } else if (e instanceof ApiError && ['TOTAL_MISMATCH', 'PRODUCT_SOLD_OUT', 'PRODUCT_NOT_SOLD_HERE', 'INVALID_MODIFIERS'].includes(e.code)) {
         onMenuStale();
         setErr(e.code === 'TOTAL_MISMATCH' ? 'Harga menu baru saja berubah. Cek lagi totalnya lalu kirim ulang.' : e.message);
       } else if (e instanceof ApiError && e.details?.fields) {
@@ -421,6 +472,9 @@ function Checkout({
       {priced && (
         <div className="ledger">
           <div><span>Subtotal</span><span className="num">{rp(priced.subtotal)}</span></div>
+          {priced.promotions.map((p) => (
+            <div key={p.promotionId} className="save"><span>{p.voucher ? `Voucher ${voucher?.code ?? ''}` : p.name}</span><span className="num">−{rp(p.amount)}</span></div>
+          ))}
           {priced.service > 0 && <div><span>Service</span><span className="num">{rp(priced.service)}</span></div>}
           {priced.tax > 0 && <div><span>{m.pricing.taxName}</span><span className="num">{rp(priced.tax)}</span></div>}
           <div className="tot"><span>Total</span><span className="num">{rp(priced.total)}</span></div>
@@ -439,6 +493,37 @@ function Checkout({
         <label className="lab">Nomor HP <small>opsional, kalau kasir perlu menghubungi Anda</small>
           <input className="field" type="tel" inputMode="tel" autoComplete="tel" maxLength={20} placeholder="08…" value={phone} onChange={(e) => setPhone(e.target.value)} />
         </label>
+        <VoucherBox token={token} voucher={voucher} issue={pricedX?.voucherIssue ?? null} onChange={setVoucher} />
+        {loyal && (
+          <div className={`join${join ? ' on' : ''}`}>
+            <label className="jrow">
+              <input type="checkbox" checked={join} onChange={(e) => setJoin(e.target.checked)} />
+              <span>
+                <b><Gift size={15} {...IC} /> Kumpulkan poin dengan nomor HP ini</b>
+                <small>1 poin setiap {rp(m.loyalty.earnPer)} belanja. Poin masuk setelah pesanan lunas; tukar di kasir.</small>
+              </span>
+              {points > 0 && <span className="pts num">+{points}</span>}
+            </label>
+            {join && (
+              <div className="jx">
+                <label className="jrow">
+                  <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+                  <span><small>Saya setuju nama dan nomor HP saya disimpan oleh {m.business.name} untuk program poin.</small></span>
+                </label>
+                <label className="jrow">
+                  <input type="checkbox" checked={marketing} onChange={(e) => setMarketing(e.target.checked)} />
+                  <span><small>Kirimi saya info promo (opsional).</small></span>
+                </label>
+                {m.loyalty.referralEnabled && (
+                  <label className="lab">Kode ajak teman <small>opsional, dari teman yang sudah member</small>
+                    <input className="field" maxLength={6} autoCapitalize="characters" value={referral} onChange={(e) => setReferral(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
+                  </label>
+                )}
+                <small className="muted">Sudah member? Pakai nomor yang sama; data member Anda tidak diubah dari sini. Promo khusus member hanya berlaku di kasir.</small>
+              </div>
+            )}
+          </div>
+        )}
         <label className="lab">Catatan pesanan <small>opsional</small>
           <textarea className="field" maxLength={200} rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
         </label>
@@ -452,6 +537,57 @@ function Checkout({
         </div>
       </div>
     </Sheet>
+  );
+}
+
+function VoucherBox({ token, voucher, issue, onChange }: { token: string; voucher: { code: string; rule: PromoRule } | null; issue: string | null; onChange: (v: { code: string; rule: PromoRule } | null) => void }) {
+  const [open, setOpen] = useState(false);
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  if (voucher)
+    return (
+      <div className={`vch on${issue ? ' bad' : ''}`}>
+        <Ticket size={16} {...IC} />
+        <span>
+          <b className="num">{voucher.code}</b>
+          <small>{voucher.rule.name}</small>
+          {issue && <small>Belum berlaku: {issue.toLowerCase()}</small>}
+        </span>
+        <button aria-label="Hapus voucher" onClick={() => onChange(null)}><X size={16} {...IC} /></button>
+      </div>
+    );
+  if (!open)
+    return (
+      <button className="vch" onClick={() => setOpen(true)}>
+        <Ticket size={16} {...IC} />
+        <span>Punya kode voucher?</span>
+      </button>
+    );
+  return (
+    <form
+      className="vform"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const v = code.trim().toUpperCase();
+        if (v.length < 3) return setErr('Kode minimal 3 karakter');
+        setBusy(true);
+        setErr('');
+        try {
+          const r = await api.post<{ code: string; rule: PromoRule }>(`/public/so/${token}/voucher`, { code: v });
+          onChange(r);
+          setOpen(false);
+        } catch (er) {
+          setErr(er instanceof ApiError && er.status === 429 ? 'Terlalu banyak percobaan. Coba lagi beberapa menit lagi.' : er instanceof Error ? er.message : 'Voucher tidak bisa dipakai');
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <input className="field num" aria-label="Kode voucher" placeholder="Kode voucher" autoFocus autoCapitalize="characters" maxLength={24} value={code} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ''))} />
+      <button className="btn" disabled={busy || !code}>{busy ? '…' : 'Pakai'}</button>
+      {err && <div className="err" role="alert" style={{ gridColumn: '1/-1' }}><AlertTriangle size={14} {...IC} />{err}</div>}
+    </form>
   );
 }
 

@@ -107,6 +107,32 @@ Rules: sale paid → Cr sales (gross), Dr discount, Cr service, Cr tax, Dr cash 
 
 `tos_app` has SELECT/INSERT only on `journal_entries`, `journal_lines`, `supplier_payments`, `purchase_returns(_lines)`; the balance sheet cross-checks inventory = sum of stock ledger values, inventory in transit = transfers not yet received, payables = open bills.
 
+## Entities (Phase 6, customers, loyalty, promotions, reviews)
+
+Points change only through `loyalty_ledger`; promotion discounts are priced by the shared `domain` engine on the till, the guest page and the server.
+
+| Table | Purpose |
+| --- | --- |
+| `loyalty_settings` | per tenant: enabled, `earn_per` (1 point per this much net spend), `expiry_months` (null = never), referral on/off and bonuses |
+| `membership_tiers` | name, `min_spend` over the last 365 days, `earn_multiplier_bp` (10000 = ×1), colour, benefits text, status |
+| `customers` | members per tenant: phone normalised to `+62…` (unique per tenant, CHECK on the format), name, email, birthday, home outlet, note, `referral_code` (unique), tier, `points_balance`, `lifetime_points`, visits, net spend, marketing opt-in, status active/blocked/erased. `points_balance` can only change through the ledger trigger (`POINTS_LEDGER_ONLY`); erased rows keep numbers but no personal data (CHECK) |
+| `customer_consents` | append-only history of membership and marketing consent (granted/withdrawn, by whom, channel) |
+| `loyalty_ledger` | append-only points ledger: earn, redeem, redeem_reversal, clawback (refund), referral, adjust, expire. A `BEFORE INSERT` trigger applies the row to the balance and refuses a negative balance (`POINTS_INSUFFICIENT`); partial unique indexes make earn/redeem/reversal once per order, clawback once per refund, referral once per order and member |
+| `rewards` | points-for-reward catalogue: `amount` off or one `free_item` of a product, points cost, status |
+| `referrals` | who brought whom (referee unique, not oneself); bonus paid once on the friend's first paid order |
+| `customer_segments` | saved member filters, evaluated when opened |
+| `promotions` | kind (order_percent, order_amount, item_percent, item_amount, buy_x_get_y), value, cap, buy/get, targets (products, categories), conditions (outlets, channels, order types, days, time window, dates, minimum subtotal, member only, tiers, voucher only), stackable, priority, status |
+| `vouchers` | codes per tenant (unique, case-insensitive), optional batch, `usage_limit`, `per_customer_limit`, dates, active. CHECK `used_count <= usage_limit` makes the quota hold under parallel orders (the 101st use of a 100-use code fails in the database) |
+| `voucher_redemptions` | one per voucher and order; released (with time) when the order is cancelled, which frees the quota |
+| `order_promotions` | what each order got: promotion/voucher or reward, name, amount and the split per line position. Insert only |
+| `orders` / `order_items` (new columns) | `promo_discount` on both, `customer_id` on orders. The money CHECKs now read `net = subtotal − promo_discount − order_discount ≥ 0` (order) and `net = gross − item_discount − promo_discount − order_discount ≥ 0` (item) |
+| `product_reviews`, `order_feedback` | 1–5 stars per ordered item (unique per order item) and per visit (unique per order); hidden only with a reason |
+| `outlet_sales_settings.self_order_pay_online` | guests may pay from their phone through the tenant's gateway |
+
+Rules: the server re-prices every order with the same engine (promotions, voucher, reward) and refuses a total that differs (`TOTAL_MISMATCH`). Stackable promotions combine in priority order (on a tie item promotions before order promotions, then id); an exclusive promotion applies alone; the larger discount wins. Points are earned on payment (net × tier multiplier), returned on cancellation, clawed back pro rata on refunds, and lapse after `expiry_months` without points activity (hourly sweep, `LOYALTY_SWEEP_MS`). Member promotions never apply on the guest page because the phone number is not verified.
+
+`tos_app` has SELECT/INSERT only on `loyalty_ledger`, `customer_consents` and `order_promotions`. New permissions: `customers.read`, `customers.manage`, `loyalty.manage`, `promotions.manage`, `reviews.moderate`.
+
 ## Migrations
 
 ```
@@ -126,6 +152,9 @@ packages/db/prisma/migrations/
   20261211000000_finance/          Phase 5 purchasing and finance: 15 tables, receipt payment columns, composite tenant FKs,
                                    CHECKs, journal balance/immutability/closed-period/reversal triggers, finance_queue triggers,
                                    chart of accounts seed + backfill, RLS, grants, seven purchasing/finance permissions
+  20261212000000_customers/        Phase 6 customers: 14 tables, order promo columns, redefined money CHECKs, voucher quota CHECK,
+                                   points ledger triggers (balance, append-only, ledger-only), once-only partial indexes,
+                                   RLS, grants, five customer/loyalty/promotion/review permissions
 ```
 
 Apply with `pnpm db:migrate` (`prisma migrate deploy`, uses `DATABASE_OWNER_URL`).

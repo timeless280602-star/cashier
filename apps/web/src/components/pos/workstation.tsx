@@ -43,6 +43,8 @@ import { PosContext, usePos, type Approver, type DeviceInfo, type Modal, type Po
 import { Dialogs, DiscountEditor } from './dialogs';
 import { FloorPane, TableInspector } from './floor';
 import { useLive } from '@/lib/realtime';
+import { useNow } from '@/lib/operations';
+import { MemberBar, PromoLedger } from './members';
 import { chime, useScanWedge, useSelfOrderQueue } from './selforder';
 
 const IC = { strokeWidth: 1.75, 'aria-hidden': true } as const;
@@ -120,7 +122,10 @@ function Station({ menu, dev, operator, onLock, refreshMenu }: { menu: PosMenu; 
   }, []);
 
   const productById = useMemo(() => new Map(menu.products.map((p) => [p.id, p])), [menu.products]);
-  const priced = useMemo(() => priceCart(cart, menu.settings), [cart, menu.settings]);
+  // time-boxed promotions (happy hour) start and stop while a cart is open: re-price every minute
+  const minute = Math.floor(useNow(20_000) / 60_000);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const priced = useMemo(() => priceCart(cart, menu), [cart, menu, minute]);
   const mutate = useCallback((f: (c: Cart) => Cart) => setCartState((c) => f(edited(c))), []);
 
   const requireApproval = useCallback((reason: string) => new Promise<Approver>((resolve, reject) => setApproval({ reason, resolve, reject })), []);
@@ -201,7 +206,11 @@ function Station({ menu, dev, operator, onLock, refreshMenu }: { menu: PosMenu; 
         lines: cart.lines.map((l) => ({ productId: l.productId, qty: l.qty, optionIds: l.optionIds, note: l.note || null, discount: l.discount })),
         discount: cart.discount,
         expectedTotal: priced.r.total,
+        ...(cart.member ? { customerId: cart.member.id } : {}),
+        ...(cart.voucher ? { voucherCode: cart.voucher.code } : {}),
+        ...(cart.member && cart.rewardId ? { rewardId: cart.rewardId } : {}),
       };
+      if (priced.voucherIssue) throw new Error(priced.voucherIssue);
       let approver: Approver | undefined;
       for (;;) {
         try {
@@ -215,6 +224,9 @@ function Station({ menu, dev, operator, onLock, refreshMenu }: { menu: PosMenu; 
             continue;
           }
           if (e instanceof ApiError && (e.code === 'TOTAL_MISMATCH' || e.code === 'PRODUCT_SOLD_OUT' || e.code === 'PRODUCT_NOT_SOLD_HERE')) refreshMenu();
+          // a voucher used up or a reward no longer affordable since it was picked: take it off, the cashier sees why
+          if (e instanceof ApiError && /^VOUCHER_/.test(e.code ?? '')) setCartState((c) => (c.clientRef === body.clientRef ? { ...c, voucher: null } : c));
+          if (e instanceof ApiError && (e.code === 'POINTS_INSUFFICIENT' || e.code === 'REWARD_NOT_APPLICABLE')) setCartState((c) => (c.clientRef === body.clientRef ? { ...c, rewardId: null } : c));
           throw e;
         }
       }
@@ -531,6 +543,7 @@ function OrderRail() {
           )}
           <input className="field" aria-label="Nama pelanggan" placeholder="Nama pelanggan" maxLength={80} value={c.customerName} onChange={(e) => x.setCart({ customerName: e.target.value })} />
         </div>
+        <MemberBar />
       </div>
       {!x.online && <div className="offl"><AlertTriangle size={14} {...IC} />Offline: pesanan tersimpan di perangkat. Pembayaran menunggu koneksi kembali.</div>}
       <div className="lines">
@@ -549,19 +562,20 @@ function OrderRail() {
         <Ledger />
         <div className="total"><span>Total</span><strong className="num" aria-live="polite" data-testid="cart-total">{x.priced.ok ? rp(x.priced.r.total) : 'Rp0'}</strong></div>
         {!x.priced.ok && c.lines.length ? <div className="err" role="alert"><AlertTriangle size={14} {...IC} />{x.priced.message}</div> : null}
+        {x.priced.ok && x.priced.voucherIssue ? <div className="err" role="alert"><AlertTriangle size={14} {...IC} />{x.priced.voucherIssue}</div> : null}
         {c.tableSessionId ? (
           <>
             <div className="acts" style={{ gridTemplateColumns: 'auto auto minmax(0,1fr)' }}>
               <button className="btn" disabled={!c.lines.length} onClick={x.hold}><Pause size={16} {...IC} />Tahan</button>
-              <button className="btn" disabled={!c.lines.length || !x.priced.ok || !x.online} onClick={() => x.setModal({ k: 'pay', target: 'cart' })}>Bayar</button>
-              <SendRound disabled={!c.lines.length || !x.priced.ok || !x.online} />
+              <button className="btn" disabled={!c.lines.length || !x.priced.ok || !!x.priced.voucherIssue || !x.online} onClick={() => x.setModal({ k: 'pay', target: 'cart' })}>Bayar</button>
+              <SendRound disabled={!c.lines.length || !x.priced.ok || !!x.priced.voucherIssue || !x.online} />
             </div>
             {x.menu.settings.kitchenTrigger === 'on_paid' ? <small className="muted" style={{ fontSize: 12 }}>Aturan outlet: dapur menerima pesanan setelah dibayar.</small> : null}
           </>
         ) : (
           <div className="acts">
             <button className="btn" disabled={!c.lines.length} onClick={x.hold}><Pause size={16} {...IC} />Tahan</button>
-            <button className="btn pri" disabled={!c.lines.length || !x.priced.ok || !x.online} onClick={() => x.setModal({ k: 'pay', target: 'cart' })}>
+            <button className="btn pri" disabled={!c.lines.length || !x.priced.ok || !!x.priced.voucherIssue || !x.online} onClick={() => x.setModal({ k: 'pay', target: 'cart' })}>
               Bayar {x.priced.ok && count ? rp(x.priced.r.total) : ''}
             </button>
           </div>
@@ -636,6 +650,7 @@ function Ledger() {
     <div className="ledger">
       <div><span className="lk">Subtotal ({r.itemCount} item)</span><span className="num">{rp(r.gross)}</span></div>
       {r.itemDiscount ? <div className="neg"><span>Diskon item</span><span className="num">−{rp(r.itemDiscount)}</span></div> : null}
+      <PromoLedger />
       {r.orderDiscount ? <div className="neg"><span>Diskon order {x.cart.discount?.type === 'percent' ? `${x.cart.discount.value}%` : ''}</span><span className="num">−{rp(r.orderDiscount)}</span></div> : null}
       {r.applied.serviceRateBp ? <div><span className="lk">Service {pctLabel(r.applied.serviceRateBp)}%</span><span className="num">{rp(r.service)}</span></div> : null}
       {s.taxEnabled ? <div><span className="lk">{s.taxName} {pctLabel(s.taxRateBp)}%</span><span className="num">{rp(r.tax)}</span></div> : null}

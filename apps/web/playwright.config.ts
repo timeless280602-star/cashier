@@ -5,7 +5,11 @@ import { defineConfig } from '@playwright/test';
 export default defineConfig({
   testDir: 'e2e',
   timeout: 60_000,
+  // a dev server compiling pages on first visit plus password hashing can pass 5 s when two workers run
+  expect: { timeout: 10_000 },
   fullyParallel: false,
+  // every spec drives several browsers against one dev stack; two at once made Phase 3 flaky
+  workers: 1,
   retries: 0,
   reporter: [['list']],
   use: {

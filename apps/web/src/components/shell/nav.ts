@@ -1,4 +1,4 @@
-import { Armchair, BookOpen, Boxes, QrCode, Building2, CalendarClock, ChefHat, ClipboardList, FlaskConical, Gauge, KeyRound, Landmark, MonitorSmartphone, ReceiptText, Settings, ShieldCheck, Store, Truck, Users } from 'lucide-react';
+import { Armchair, BookOpen, Boxes, QrCode, Building2, CalendarClock, ChefHat, ClipboardList, Contact, FlaskConical, Gauge, KeyRound, Landmark, MonitorSmartphone, ReceiptText, Settings, ShieldCheck, Store, TicketPercent, Truck, Users } from 'lucide-react';
 
 export interface NavItem {
   href: string;
@@ -17,6 +17,8 @@ export const NAV: NavItem[] = [
   { href: '/app/catalog', label: 'Katalog', icon: BookOpen, perm: 'catalog.manage', group: 'Menu & stok' },
   { href: '/app/recipes', label: 'Resep & HPP', icon: FlaskConical, perm: 'recipes.manage', group: 'Menu & stok' },
   { href: '/app/stock', label: 'Stok', icon: Boxes, perm: 'inventory.read', group: 'Menu & stok' },
+  { href: '/app/customers', label: 'Pelanggan & poin', icon: Contact, perm: ['customers.read', 'loyalty.manage'], group: 'Pelanggan' },
+  { href: '/app/promotions', label: 'Promo & voucher', icon: TicketPercent, perm: ['promotions.manage', 'customers.read'], group: 'Pelanggan' },
   { href: '/app/purchasing', label: 'Pembelian', icon: Truck, perm: 'purchasing.read', group: 'Uang' },
   { href: '/app/finance', label: 'Keuangan', icon: Landmark, perm: ['finance.read', 'finance.expense'], group: 'Uang' },
   { href: '/app/outlets', label: 'Outlet', icon: Store, group: 'Outlet' },

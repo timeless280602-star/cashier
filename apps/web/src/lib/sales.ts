@@ -1,4 +1,4 @@
-import { formatRupiah, type ModifierGroupDef, type OrderType, type PricingSettings } from '@tenant-os/domain';
+import { formatRupiah, type ModifierGroupDef, type OrderType, type PricingSettings, type PromoRule } from '@tenant-os/domain';
 
 export const rp = formatRupiah;
 
@@ -24,11 +24,32 @@ export interface OutletSettings extends PricingSettings {
   isDefault: boolean;
 }
 export interface PosMenu {
-  outlet: { id: string; name: string; code: string };
+  outlet: { id: string; name: string; code: string; timezone: string };
   settings: OutletSettings;
   categories: { id: string; name: string }[];
   products: MenuProduct[];
   payments: { gateway: { code: string; methods: string[]; sandbox: boolean } | null };
+  /** automatic promotions that can apply at this till (voucher-only ones come from a voucher check) */
+  promotions: PromoRule[];
+  loyalty: { enabled: boolean; earnPer: number };
+}
+
+/** A promotion or a points reward taken off an order. */
+export interface OrderPromotionRow {
+  source: 'promotion' | 'reward';
+  promotionId: string | null;
+  rewardId: string | null;
+  voucher: boolean;
+  name: string;
+  amount: number;
+}
+export interface OrderCustomer {
+  id: string;
+  name: string;
+  phone: string;
+  points: number;
+  tier: string | null;
+  tierColor: string | null;
 }
 
 export type PaymentStatus = 'unpaid' | 'partially_paid' | 'paid' | 'failed' | 'partially_refunded' | 'refunded';
@@ -62,6 +83,8 @@ export interface OrderItemRow {
   discountRule: { type: 'percent' | 'amount'; value: number } | null;
   gross: number;
   itemDiscount: number;
+  /** promotions and rewards on this line */
+  promoDiscount?: number;
   orderDiscount: number;
   net: number;
   service: number;
@@ -91,6 +114,10 @@ export interface OrderDetail {
   gross: number;
   itemDiscount: number;
   subtotal: number;
+  /** promotions + points reward (Phase 6) */
+  promoDiscount?: number;
+  promotions?: OrderPromotionRow[];
+  customer?: OrderCustomer | null;
   orderDiscount: number;
   orderDiscountRule: { type: 'percent' | 'amount'; value: number } | null;
   net: number;

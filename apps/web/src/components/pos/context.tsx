@@ -1,8 +1,8 @@
 'use client';
 import { createContext, useContext } from 'react';
-import type { Discount, PricingResult } from '@tenant-os/domain';
+import type { Discount } from '@tenant-os/domain';
 import type { MenuProduct, OrderDetail, PosMenu } from '@/lib/sales';
-import type { Cart, CartLine } from './cart';
+import type { Cart, CartLine, PricedCart } from './cart';
 
 export interface DeviceInfo {
   device: { id: string; name: string; type: 'pos' | 'kds'; stationId?: string | null };
@@ -25,6 +25,7 @@ export type Modal =
   | { k: 'stock' }
   | { k: 'split'; order: OrderDetail }
   | { k: 'selforders'; code?: string }
+  | { k: 'member' }
   | null;
 
 export interface PosX {
@@ -33,7 +34,7 @@ export interface PosX {
   operator: { name: string; permissions: string[] };
   cart: Cart;
   held: Cart[];
-  priced: { ok: true; r: PricingResult } | { ok: false; message: string };
+  priced: PricedCart;
   sel: string | null;
   setSel: (id: string | null) => void;
   modal: Modal;

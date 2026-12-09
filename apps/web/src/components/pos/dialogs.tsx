@@ -26,6 +26,7 @@ import { usePos, type Approver } from './context';
 import { Art } from './workstation';
 import { SplitModal } from './floor';
 import { SelfOrderModal } from './selforder';
+import { MemberModal } from './members';
 import { useNow } from '@/lib/operations';
 
 const IC = { strokeWidth: 1.75, 'aria-hidden': true } as const;
@@ -62,6 +63,8 @@ function ModalSwitch() {
       return <SplitModal order={m.order} />;
     case 'selforders':
       return <SelfOrderModal code={m.code} />;
+    case 'member':
+      return <MemberModal />;
   }
 }
 
@@ -202,7 +205,7 @@ export function DiscountEditor({ cur, max, onApply, onClear, label }: { cur: Dis
 function PayModal({ target }: { target: 'cart' | OrderDetail }) {
   const x = usePos();
   const qc = useQueryClient();
-  const cartPriced = target === 'cart' ? priceCart(x.cart, x.menu.settings) : null;
+  const cartPriced = target === 'cart' ? x.priced : null;
   const due = target === 'cart' ? (cartPriced?.ok ? cartPriced.r.total : 0) : target.due;
   const total = target === 'cart' ? due : target.total;
   const label = target === 'cart' ? 'pesanan baru' : orderNo(target.number);
@@ -438,7 +441,15 @@ function ReceiptModal({ order, change }: { order: OrderDetail; change: number | 
           <div><span className="lk">Total</span><span className="num">{rp(order.total)}</span></div>
           {lastCash && <div><span className="lk">Tunai diterima</span><span className="num">{rp(lastCash.tendered ?? lastCash.amount)}</span></div>}
           <div><span className="lk">Kode pesanan</span><span className="num" style={{ fontFamily: 'var(--font-display)', fontWeight: 700, letterSpacing: '.08em' }}>{order.code}</span></div>
+          {order.promoDiscount ? <div className="neg"><span>Hemat promo, voucher & poin</span><span className="num">−{rp(order.promoDiscount)}</span></div> : null}
         </div>
+        {order.customer && (
+          <div className="mbr-card" aria-label={`Member ${order.customer.name}`}>
+            <span className="mbr-av" style={order.customer.tierColor ? { background: order.customer.tierColor } : undefined} aria-hidden>{order.customer.name.slice(0, 1).toUpperCase()}</span>
+            <span className="mbr-who"><b>{order.customer.name}</b><small>{order.customer.tier ? `${order.customer.tier} · ` : ''}{order.paymentStatus === 'paid' ? 'poin pesanan ini sudah masuk' : 'poin masuk setelah lunas'}</small></span>
+            <span className="mbr-pts"><b className="num">{order.customer.points}</b><small>saldo poin</small></span>
+          </div>
+        )}
         <div className="stat">
           <div><small>Status pembayaran</small><span className={`badge ${tone(pt)}`}><i />{pl}</span><small>{order.payments.filter((p) => p.status === 'succeeded').map((p) => METHOD_LABEL[p.method]).join(' + ')}</small></div>
           <div><small>Status pesanan</small><span className={`badge b-sq ${tone(ft)}`}><i />{fl}</span><small>{ORDER_TYPE_LABEL[order.type]}{order.tableLabel ? ` · Meja ${order.tableLabel}` : ''}{order.sentToKitchenAt ? ' · masuk antrean dapur' : ''}</small></div>
@@ -473,7 +484,9 @@ export function PrintSlip({ order, kind, tenant, cashier, stations }: { order: O
       <div className="ps-hr" />
       <div className="ps-row"><span>No.</span><b>{orderNo(order.number)}</b></div>
       <div className="ps-row"><span>{ORDER_TYPE_LABEL[order.type]}{order.tableLabel ? ` · Meja ${order.tableLabel}` : ''}</span><span>{when}</span></div>
-      {order.customerName && <div className="ps-row"><span>Pelanggan</span><span>{order.customerName}</span></div>}
+      {order.customer ? (
+        <div className="ps-row"><span>Member</span><span>{order.customer.name}{order.customer.tier ? ` · ${order.customer.tier}` : ''}</span></div>
+      ) : order.customerName ? <div className="ps-row"><span>Pelanggan</span><span>{order.customerName}</span></div> : null}
       {kind === 'receipt' && <div className="ps-row"><span>Kasir</span><span>{cashier}</span></div>}
       <div className="ps-hr" />
       {order.items.map((i) => (
@@ -488,6 +501,9 @@ export function PrintSlip({ order, kind, tenant, cashier, stations }: { order: O
         <>
           <div className="ps-hr" />
           <div className="ps-row"><span>Subtotal</span><span>{rp(order.subtotal)}</span></div>
+          {(order.promotions ?? []).map((p, i) => (
+            <div key={i} className="ps-row"><span>{p.source === 'reward' ? 'Tukar poin' : p.voucher ? 'Voucher' : 'Promo'} {p.name}</span><span>−{rp(p.amount)}</span></div>
+          ))}
           {order.orderDiscount > 0 && <div className="ps-row"><span>Diskon order</span><span>−{rp(order.orderDiscount)}</span></div>}
           {order.service > 0 && <div className="ps-row"><span>Service {pctLabel(order.pricing.serviceRateBp)}%</span><span>{rp(order.service)}</span></div>}
           {order.tax > 0 && <div className="ps-row"><span>{order.pricing.taxName} {pctLabel(order.pricing.taxRateBp)}%</span><span>{rp(order.tax)}</span></div>}
@@ -499,6 +515,7 @@ export function PrintSlip({ order, kind, tenant, cashier, stations }: { order: O
             </div>
           ))}
           <div className="ps-row"><span>Status</span><span>{PAYMENT_LABEL[order.paymentStatus][0]}</span></div>
+          {order.customer && order.paymentStatus === 'paid' ? <div className="ps-row"><span>Saldo poin</span><span>{order.customer.points}</span></div> : null}
           <div className="ps-hr" />
           <div className="ps-c">Kode pesanan {order.code}</div>
           {order.pricing.receiptFooter && <div className="ps-c">{order.pricing.receiptFooter}</div>}
@@ -553,7 +570,7 @@ function HeldModal() {
       {x.held.length ? (
         <div>
           {x.held.map((h) => {
-            const pr = priceCart(h, x.menu.settings);
+            const pr = priceCart(h, x.menu);
             return (
               <div key={h.clientRef} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: 12, padding: '12px 16px', borderBottom: '1px solid var(--line)', alignItems: 'center' }}>
                 <div>
@@ -746,8 +763,18 @@ export function OrderInspector({ id, onBack }: { id: string; onBack: () => void 
             <div><small>Pembayaran</small><b>{pl}</b><small>Dibayar {rp(d.paidTotal)}{d.refundedTotal ? ` · refund ${rp(d.refundedTotal)}` : ''}</small></div>
             <div style={{ borderLeft: 0, borderTop: '1px solid var(--line)' }}><small>Pesanan</small><b>{fl}</b><small>{ORDER_TYPE_LABEL[d.type]}{d.tableLabel ? ` · Meja ${d.tableLabel}` : ''}{!d.sentToKitchenAt && d.fulfillmentStatus === 'pending' ? ' · masuk dapur setelah lunas' : ''}</small></div>
           </div>
+          {d.customer && (
+            <div className="mbr-card" aria-label={`Member ${d.customer.name}`}>
+              <span className="mbr-av" style={d.customer.tierColor ? { background: d.customer.tierColor } : undefined} aria-hidden>{d.customer.name.slice(0, 1).toUpperCase()}</span>
+              <span className="mbr-who"><b>{d.customer.name}</b><small>{d.customer.phone}{d.customer.tier ? ` · ${d.customer.tier}` : ''}</small></span>
+              <span className="mbr-pts"><b className="num">{d.customer.points}</b><small>poin</small></span>
+            </div>
+          )}
           <div className="ledger">
             <div><span className="lk">Subtotal</span><span className="num">{rp(d.subtotal)}</span></div>
+            {(d.promotions ?? []).map((p, i) => (
+              <div key={i} className="neg"><span>{p.source === 'reward' ? 'Tukar poin' : p.voucher ? 'Voucher' : 'Promo'} · {p.name}</span><span className="num">−{rp(p.amount)}</span></div>
+            ))}
             {d.orderDiscount ? <div className="neg"><span>Diskon order</span><span className="num">−{rp(d.orderDiscount)}</span></div> : null}
             {d.service ? <div><span className="lk">Service</span><span className="num">{rp(d.service)}</span></div> : null}
             {d.tax ? <div><span className="lk">{d.pricing.taxName}</span><span className="num">{rp(d.tax)}</span></div> : null}

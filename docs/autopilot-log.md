@@ -151,3 +151,31 @@ Laporan lengkap: `docs/phase-5-report.md`.
 - Belum: jurnal untuk pembayaran pesanan sebagian (dijurnal saat lunas), pembayaran gateway "perlu dicek", batal pembayaran pemasok,
   buka kembali periode tertutup, penyusutan, rekonsiliasi mutasi bank.
 - Uji dengan data pilot asli dan akuntan (laba rugi, neraca, arus kas satu bulan).
+
+## Phase 6 — Pelanggan: member, poin, promo, voucher, ulasan
+Laporan lengkap: `docs/phase-6-report.md`.
+
+### Improvisasi
+- Satu mesin promo di `packages/domain` untuk kasir (juga offline), HP tamu dan server; server menghitung ulang dan menolak total yang beda.
+- Kuota voucher dijaga CHECK database (`used_count <= usage_limit`), bukan hanya di aplikasi; dibuktikan dengan 130 pesanan paralel.
+- Buku poin append-only dengan trigger: saldo hanya berubah lewat buku, tidak bisa minus, earn/tukar/clawback sekali per pesanan/refund.
+- Promo member hanya di kasir karena nomor HP di halaman QR belum diverifikasi (tanpa OTP). Tamu tetap bisa gabung dan mengumpulkan poin.
+- Voucher yang belum berlaku menahan tombol bayar dengan alasan; hadiah/voucher dilepas otomatis bila ditolak server.
+- Harga kasir dihitung ulang tiap menit (happy hour).
+- Promo dengan urutan hitung sama: promo menu dulu, baru promo pesanan, lalu id (ditemukan lewat e2e: sebelumnya urutan acak per bisnis).
+- Kartu member di layar struk dan struk cetak; segmen tersimpan; progres tier; riwayat persetujuan; hak hapus data (UU PDP).
+- Bayar dari HP tamu lewat gateway bisnis (opsional per outlet) dan ulasan per menu + kunjungan dengan moderasi beralasan.
+- Playwright 1 worker + batas tunggu 10 detik: semua spec memakai satu server dev, dua sekaligus membuat Phase 3 kadang gagal.
+
+### Bug ditemukan & diperbaiki
+- CHECK `orders_money`/`order_items_money` lama menolak pesanan berpromo → didefinisikan ulang dengan `promo_discount`.
+- `sum()` SQL kembali sebagai Decimal → cast `::bigint`.
+- Cek voucher kasir menjawab 201 → 200.
+- Urutan promo dengan prioritas sama tidak pasti (total Rp56.100 vs Rp56.439 di dua bisnis) → urutan jenis promo sebagai pemecah seri.
+- Cek visual: ulasan kunjungan berulang per menu, placeholder huruf besar, chip voucher terpotong, kode voucher terpotong,
+  pesan voucher dobel, toast dengan kurung bertingkat, langkah bayar saat tamu bisa bayar dari HP.
+
+### Butuh bara / client nanti
+- Penyedia OTP/WhatsApp untuk verifikasi member di HP tamu dan pesan promo/ulang tahun.
+- Perlakuan akuntansi poin (sekarang diskon saat ditukar, tanpa pendapatan ditangguhkan): cek dengan akuntan.
+- Default program poin dan tier untuk pilot; kebijakan moderasi ulasan; kebijakan pembulatan total rupiah.

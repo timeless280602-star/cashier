@@ -1,5 +1,6 @@
-import { priceOrder, PricingError, resolveSelection, type Discount, type OrderType, type PricingResult } from '@tenant-os/domain';
-import { newKey, rp, type MenuProduct, type OutletSettings } from '@/lib/sales';
+import { clockAt, priceOrder, PricingError, PROMO_BLOCK_TEXT, promoBlock, resolveSelection, type Discount, type OrderType, type PricingResult, type PromoRule } from '@tenant-os/domain';
+import type { PosMember } from '@/lib/customers';
+import { newKey, rp, type MenuProduct, type PosMenu } from '@/lib/sales';
 
 export interface CartLine {
   id: string;
@@ -26,6 +27,10 @@ export interface Cart {
   lines: CartLine[];
   discount: Discount | null;
   heldAt?: number;
+  /** Phase 6: the member on this order (masked number), a voucher that was checked, and a points reward */
+  member?: PosMember | null;
+  voucher?: { code: string; rule: PromoRule } | null;
+  rewardId?: string | null;
 }
 
 let heldSeq = 0;
@@ -47,10 +52,52 @@ export const sameLine = (a: CartLine, b: { productId: string; optionIds: string[
 
 export const lineGross = (l: CartLine) => l.unitPrice * l.qty;
 
-export function priceCart(c: Cart, s: OutletSettings): { ok: true; r: PricingResult } | { ok: false; message: string } {
+/**
+ * Prices the cart exactly as the server will: automatic promotions of this till, the voucher's promotion, the
+ * member's tier and a points reward. The server re-prices and refuses the order when the totals differ.
+ */
+export type PricedCart = { ok: true; r: PricingResult; voucherIssue?: string } | { ok: false; message: string };
+
+export function priceCart(c: Cart, menu: Pick<PosMenu, 'settings' | 'promotions' | 'outlet' | 'products'>): PricedCart {
   if (!c.lines.length) return { ok: false, message: 'Pesanan masih kosong' };
+  const rules = [...(menu.promotions ?? []).filter((r) => r.id !== c.voucher?.rule.id), ...(c.voucher ? [c.voucher.rule] : [])];
+  const rw = c.member && c.rewardId ? c.member.rewards.find((r) => r.id === c.rewardId) : null;
+  const category = new Map(menu.products.map((p) => [p.id, p.categoryId]));
+  const ctx = {
+    outletId: menu.outlet.id,
+    channel: 'pos' as const,
+    type: c.type,
+    clock: clockAt(new Date(), menu.outlet.timezone || 'Asia/Jakarta'),
+    member: c.member ? { tierId: c.member.tier?.id ?? null } : null,
+    voucherPromoId: c.voucher?.rule.id ?? null,
+  };
+  const metas = c.lines.map((l) => ({ productId: l.productId, categoryId: category.get(l.productId) ?? null }));
   try {
-    return { ok: true, r: priceOrder({ type: c.type, discount: c.discount, lines: c.lines.map((l) => ({ unitPrice: l.unitPrice, qty: l.qty, discount: l.discount })) }, s) };
+    const r = priceOrder(
+        {
+          type: c.type,
+          discount: c.discount,
+          lines: c.lines.map((l) => ({ unitPrice: l.unitPrice, qty: l.qty, discount: l.discount })),
+          promo:
+            rules.length || rw
+              ? {
+                  rules,
+                  ctx,
+                  lines: metas,
+                  reward: rw ? { id: rw.id, name: rw.name, kind: rw.kind, value: rw.value, productId: rw.productId } : null,
+                }
+              : null,
+        },
+        menu.settings,
+      );
+    // the server refuses an order whose voucher does not apply: say why before the cashier takes payment
+    let voucherIssue: string | undefined;
+    if (c.voucher && !r.promotions.some((p) => p.promotionId === c.voucher!.rule.id)) {
+      const lines = r.lines.map((l, i) => ({ ...metas[i]!, unitPrice: c.lines[i]!.unitPrice, qty: c.lines[i]!.qty, base: l.gross - l.itemDiscount }));
+      const block = promoBlock(c.voucher.rule, ctx, lines, r.subtotal);
+      voucherIssue = `Voucher ${c.voucher.code} belum berlaku: ${block ? PROMO_BLOCK_TEXT[block].toLowerCase() : 'kalah dengan promo lain yang lebih besar atau tidak ada menu yang cocok'}.`;
+    }
+    return { ok: true, r, voucherIssue };
   } catch (e) {
     return { ok: false, message: e instanceof PricingError ? e.message : 'Perhitungan gagal' };
   }
