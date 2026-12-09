@@ -179,3 +179,37 @@ Laporan lengkap: `docs/phase-6-report.md`.
 - Penyedia OTP/WhatsApp untuk verifikasi member di HP tamu dan pesan promo/ulang tahun.
 - Perlakuan akuntansi poin (sekarang diskon saat ditukar, tanpa pendapatan ditangguhkan): cek dengan akuntan.
 - Default program poin dan tier untuk pilot; kebijakan moderasi ulasan; kebijakan pembulatan total rupiah.
+
+## Phase 7 — Insight: dashboard, analitik, prakiraan, ekspor (tanpa AI)
+Laporan lengkap: `docs/phase-7-report.md`.
+
+### Improvisasi
+- Cocok-jurnal sebagai fitur di dashboard (cocok / sedang dijurnal / selisih), dicek ulang tiap 5 detik saat jurnal belum menyusul.
+- HPP menu dengan biaya sebagian diperkirakan dengan biaya per porsi yang sama dan cakupannya ditampilkan; menu tanpa biaya sama sekali
+  dilaporkan sebagai "HPP belum lengkap" (sorotan + catatan di KPI), bukan food cost 0% diam-diam.
+- Sorotan berbasis aturan pengganti asisten AI (penjualan ±5%, hari & jam tersibuk, food cost ±1 poin + bahan yang naik, HPP belum
+  lengkap, refund ≥ 3%, menu terlaris, menu tidak terjual, stok di bawah batas / hampir kedaluwarsa).
+- Prakiraan dengan asumsi tertulis dan uji ketepatan 14 hari; promo dengan vs tanpa promo diberi catatan korelasi, bukan sebab.
+- Excel ditulis sendiri (SpreadsheetML + fflate) tanpa pustaka spreadsheet; CSV aman dari formula injection; font PDF dibundel (OFL).
+- Ekspor juga untuk laba rugi, neraca, arus kas Phase 5; setiap ekspor masuk audit log dengan filternya.
+- Tombol Ekspor di kepala halaman Analitik (tab yang terbuka menentukan laporannya), supaya baris filter muat di layar 1440 px.
+- Data demo: 56 hari pesanan lewat API asli lalu tanggal digeser di DB dev; gateway mock dipakai sementara (placeholder Midtrans
+  dikembalikan); jam pesanan 9 Des disebar; riwayat member disebar ke 160 member baru dengan cache poin/kunjungan/belanja/tier dihitung
+  ulang (`phase7-members.sql`).
+
+### Bug ditemukan & diperbaiki
+- Dist API lama membuat HPP menu kosong (vitest membaca source, jadi tes lulus) → build ulang sebelum dev server.
+- Generator demo berhenti di menu habis → hanya menu tersedia, DB dipulihkan dari dump.
+- E2E: daftar filter tersimpan 60 detik (kategori baru belum muncul) → dimuat ulang tiap Analitik dibuka; dashboard tidak memperbarui
+  status "sedang dijurnal" → cek ulang tiap 5 detik.
+- Sorotan "hari tersibuk" dengan data 1 hari, dan food cost 0% tanpa resep → syarat ≥ 3 hari berbeda; sorotan HPP belum lengkap.
+- Cek visual: peta jam menyempit, label matriks bertumpuk, label sumbu terlipat, batang peringkat tidak sama panjang (tidak bisa
+  dibandingkan), Ekspor turun sendirian ke baris kedua, kolom kosong di kartu outlet, angka tanpa titik ribuan.
+- E2E Phase 1 memeriksa teks halaman penyiapan lama → sekarang memeriksa banner penyiapan di dashboard.
+
+### Butuh bara / client nanti
+- Siapa yang boleh mengekspor (default: owner, manajer outlet, staf keuangan, auditor).
+- Ambang sorotan dan target food cost per bisnis.
+- HPP perkiraan untuk cakupan sebagian: cukup, atau wajib 100% berbiaya.
+- Prakiraan tanpa kalender libur/Ramadan/acara; laporan terjadwal via email/WhatsApp butuh penyedia pengiriman.
+- Uji dengan data pilot asli (riwayat demo sintetis).

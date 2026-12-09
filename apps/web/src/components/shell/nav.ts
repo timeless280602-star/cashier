@@ -1,4 +1,4 @@
-import { Armchair, BookOpen, Boxes, QrCode, Building2, CalendarClock, ChefHat, ClipboardList, Contact, FlaskConical, Gauge, KeyRound, Landmark, MonitorSmartphone, ReceiptText, Settings, ShieldCheck, Store, TicketPercent, Truck, Users } from 'lucide-react';
+import { Armchair, BarChart3, BookOpen, Boxes, QrCode, Building2, CalendarClock, ChefHat, ClipboardList, Contact, FlaskConical, Gauge, KeyRound, Landmark, MonitorSmartphone, ReceiptText, Settings, ShieldCheck, Store, TicketPercent, Truck, Users } from 'lucide-react';
 
 export interface NavItem {
   href: string;
@@ -12,6 +12,7 @@ export interface NavItem {
 
 export const NAV: NavItem[] = [
   { href: '/app', label: 'Ringkasan', icon: Gauge, group: 'Operasional' },
+  { href: '/app/insight', label: 'Analitik', icon: BarChart3, perm: 'insight.read', group: 'Operasional' },
   { href: '/app/orders', label: 'Pesanan', icon: ReceiptText, perm: 'sales.read', group: 'Operasional' },
   { href: '/app/reservations', label: 'Reservasi', icon: CalendarClock, perm: 'reservations.manage', group: 'Operasional' },
   { href: '/app/catalog', label: 'Katalog', icon: BookOpen, perm: 'catalog.manage', group: 'Menu & stok' },

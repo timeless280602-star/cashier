@@ -46,6 +46,11 @@ export default function CustomersPage() {
   const [tier, setTier] = useState('');
   const [status, setStatus] = useState<'active' | 'archived' | 'erased'>('active');
   const [sel, setSel] = useState<string | null>(null);
+  // deep link from Analitik › Pelanggan: /app/customers?open=<id>
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('open');
+    if (id) setSel(id);
+  }, []);
   const [editing, setEditing] = useState<CustomerDetail | 'new' | null>(null);
   const [saving, setSaving] = useState(false);
   const panelRef = useRevealOnNarrow<HTMLDivElement>(sel);

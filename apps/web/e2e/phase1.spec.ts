@@ -26,7 +26,8 @@ test('owner onboarding, staff invitation, device PIN login', async ({ browser })
   await page.getByLabel('Nama outlet pertama (opsional)').fill(owner.outlet);
   await page.getByRole('button', { name: 'Buat akun bisnis' }).click();
   await expect(page.getByRole('heading', { name: 'Ringkasan' })).toBeVisible();
-  await expect(page.getByText(/Masuk sebagai Bima/)).toBeVisible();
+  // since Phase 7 Ringkasan is the sales dashboard; the setup steps stay on top until they are done
+  await expect(page.getByText(/Penyiapan \d dari \d selesai/)).toBeVisible();
   await shot(page, '02-overview');
 
   await page.getByRole('link', { name: 'Outlet' }).first().click();

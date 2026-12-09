@@ -9,6 +9,7 @@ import { rp } from '@/lib/sales';
 import { DailyBars } from '@/components/money/charts';
 import { PeriodBar, rangeQuery, rangeTitle, useFinance } from '@/components/money/finance-shell';
 import { Button } from '@/components/ui/button';
+import { ExportMenu } from '@/components/insight/export-menu';
 import { ErrorState, Skeleton } from '@/components/ui/misc';
 import { cn } from '@/lib/utils';
 
@@ -28,6 +29,7 @@ export default function ProfitLossPage() {
         <Button size="sm" variant="ghost" onClick={() => window.print()}>
           <Printer className="h-4 w-4" /> Cetak
         </Button>
+        <ExportMenu params={{ from: f.from, to: f.to, outletId: f.outletId || undefined, report: 'profit-loss' }} disabled={!pnl.data} />
       </PeriodBar>
       {pnl.isLoading ? (
         <Skeleton className="h-[480px] w-full" />

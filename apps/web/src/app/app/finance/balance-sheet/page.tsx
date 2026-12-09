@@ -9,6 +9,7 @@ import { useMe } from '@/lib/hooks';
 import { rp } from '@/lib/sales';
 import { fmtDate } from '@/lib/stock';
 import { useFinance } from '@/components/money/finance-shell';
+import { ExportMenu } from '@/components/insight/export-menu';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ErrorState, Skeleton } from '@/components/ui/misc';
@@ -44,6 +45,7 @@ export default function BalanceSheetPage() {
         <Button size="sm" variant="ghost" className="ml-auto" onClick={() => window.print()}>
           <Printer className="h-4 w-4" /> Cetak
         </Button>
+        <ExportMenu params={{ asOf, report: 'balance-sheet' }} disabled={!bs.data} />
       </div>
       {bs.isLoading ? (
         <Skeleton className="h-[420px] w-full" />
