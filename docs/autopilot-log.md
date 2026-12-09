@@ -110,3 +110,44 @@ Laporan lengkap: `docs/phase-4-report.md`.
 - Batas food cost hijau/kuning (35% / 45%) masih umum; perlu diputuskan apakah bisa diatur per bisnis.
 - Uji dengan data bahan dan resep asli pilot (takaran per menu, harga beli, satuan pemasok).
 - Putuskan siapa yang boleh posting opname di pilot (saat ini izin "setujui": owner dan manajer outlet).
+
+## Phase 5 — Uang: pembelian & keuangan
+Laporan lengkap: `docs/phase-5-report.md`.
+
+### Improvisasi
+- Jurnal otomatis lewat antrean yang diisi trigger database di transaksi yang sama dengan kejadiannya, lalu diproses
+  FinancePoster di belakang (kunci Redis). Kasir tidak melambat, tiap transaksi dijurnal tepat sekali walau server restart
+  atau berjalan paralel, dan tiap laporan menampilkan status antrean.
+- Jurnal tidak bisa diubah/dihapus siapa pun (trigger, owner database pun ditolak); hanya bisa dibalik sekali. Jurnal harus seimbang
+  (trigger deferred). Periode tertutup ditolak di database.
+- Tutup buku: transaksi otomatis yang terlambat (mis. refund) dicatat di hari buka berikutnya dengan tanggal asli disimpan.
+- Permintaan pembelian (PR) disatukan dengan PO draf/diajukan; pengguna dengan izin setujui langsung menyetujui PO-nya sendiri.
+- Katalog harga per pemasok + riwayat harga + peringatan harga naik ≥ 5%; PO terisi dari katalog dan dari saran restock Phase 4.
+- Penerimaan tanpa PO (dialog Terima barang di Stok) kini bisa memilih pemasok, cara bayar, atau tempo → tagihan.
+- Retur pembelian memotong tagihan atau dikembalikan ke kas/bank; selisih kredit vs HPP jadi selisih harga beli.
+- Pita umur hutang, kolom periode lalu + Δ di laba rugi, cek silang neraca dengan buku pembantu (persediaan, transfer, hutang),
+  neraca saldo, arus kas metode langsung yang direkonsiliasi dengan saldo kas & bank.
+- Pindah dana dengan potongan (pencairan payment gateway bersih setelah fee otomatis jadi beban).
+- Tautan silang: tagihan → PO, jurnal → sumber, laporan → buku besar; halaman Pesanan, PO, Tagihan, Jurnal dan Akun bisa dibuka lewat `?id=`.
+- Warna grafik divalidasi (kontras + buta warna, terang dan gelap) dan dijadikan token `--chart-pos/neg/3`.
+
+### Bug ditemukan & diperbaiki
+- Pembuatan jurnal/PO/retur gagal karena baris anak membawa `tenant_id` pada relasi komposit → dihapus dari nested create.
+- Pesan error antrean jurnal terpotong di awal → simpan 600 karakter terakhir.
+- Tanda +/− terbalik di jurnal HPP penjualan/waste → ditemukan saat review sebelum dijalankan.
+- Membalik jurnal pembalik memberi pesan salah → `JOURNAL_IS_REVERSAL` dicek lebih dulu.
+- Kas outlet demo minus → data demo mencatat modal; layar Arus kas dan Kas & bank memberi petunjuk bila saldo kas minus.
+- Label "Dibayar dari" tidak terbaca pembaca layar (ditemukan oleh e2e) → diperbaiki.
+- Halaman Next mengekspor fungsi selain default (`sourceHref`) → build gagal → dijadikan fungsi lokal.
+- Cek visual: nomor PO terbungkus, kolom progres menyempitkan tabel, ringkasan pemasok terpotong, metrik laba rugi terbungkus,
+  tabel arus kas meluber, ikon hapus katalog turun baris, header Keuangan di HP. Semua diperbaiki dan difoto ulang.
+
+### Butuh bara / client nanti
+- Review bagan akun bawaan (34 akun) dan perlakuan PBJT bersama akuntan sebelum pilot.
+- Konfirmasi izin: tutup buku hanya owner; bayar tagihan, jurnal manual dan pindah dana butuh "kelola keuangan".
+- Batas nilai PO yang butuh persetujuan (saat ini tidak ada batas; yang berizin setujui langsung tersetujui).
+- Saldo awal saat go-live: dimasukkan lewat jurnal manual (modal, kas, bank, hutang lama) dan stok awal lewat opname.
+- Potongan settlement payment gateway saat ini dicatat manual lewat pindah dana.
+- Belum: jurnal untuk pembayaran pesanan sebagian (dijurnal saat lunas), pembayaran gateway "perlu dicek", batal pembayaran pemasok,
+  buka kembali periode tertutup, penyusutan, rekonsiliasi mutasi bank.
+- Uji dengan data pilot asli dan akuntan (laba rugi, neraca, arus kas satu bulan).

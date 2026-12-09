@@ -82,6 +82,31 @@ Every table with `tenant_id` has RLS **forced**; a test (`tenant-isolation.test.
 
 Money columns are `BIGINT` rupiah. CHECK constraints enforce non-negative amounts, `paid_total ≤ total` style invariants and `refunded_total ≤ paid_total`. Totals are computed only by `packages/domain` (`priceOrder`), used by both the POS and the API, and the API rejects an order whose POS total differs (`TOTAL_MISMATCH`).
 
+## Entities (Phase 5, purchasing and finance)
+
+Money stays `BIGINT` rupiah. Every amount that reaches the books goes through a journal entry; reports are sums of journal lines.
+
+| Table | Purpose |
+| --- | --- |
+| `doc_counters` | per-tenant sequences for document numbers: `po` (PO-0001), `bill` (TGH-), `pay` (BYR-), `ret` (RTR-), `exp` (BYA-), `je` (JU-) |
+| `suppliers`, `supplier_items` | suppliers with payment terms (days), tax id, bank account; per supplier and item the purchase unit, supplier SKU and last price (updated by every receipt) |
+| `purchase_orders`, `purchase_order_lines` | draft → submitted → approved → partially_received → received, or closed (rest not coming) / cancelled. A PO never moves stock. Lines keep the entered unit, factor, price and `received_qty` in PO units |
+| `goods_receipts` (new columns) | `supplier_id`, `purchase_order_id`, `payment` (`cash`/`bank`/`payable`), `pay_account_id`, `due_on`; `goods_receipt_lines.po_line_id`. A receipt against a PO can only take what is still open (`OVER_RECEIPT`) |
+| `supplier_bills` | what is owed: from a credit receipt or a credit expense (unique per source); total, paid, credited (returns), `due_on`; status open/partially_paid/paid/void |
+| `supplier_payments` | payments of a bill from a cash/bank account, each with its journal entry; idempotent by `client_ref` |
+| `purchase_returns`, `purchase_return_lines` | goods sent back: stock leaves at average cost (`purchase_return` movement); the supplier credits a bill or pays back to cash/bank; the difference is a purchase price variance |
+| `accounts` | chart of accounts per tenant, 34 seeded by `seed_finance(tenant)` (trigger on `tenants`, backfilled). `system_key` marks the accounts automatic postings use (CASH, BANK, GATEWAY, INVENTORY, INVENTORY_TRANSIT, AP, TAX, SALES, COGS, …); `is_cash` marks cash/bank accounts |
+| `journal_entries`, `journal_lines` | the books. Append-only for every role: a `BEFORE UPDATE OR DELETE` trigger raises `JOURNAL_IMMUTABLE` even for the owner. A deferred constraint trigger requires debit = credit, at least two lines and a nonzero total. `source_type` + `source_key` unique per tenant make every automatic posting idempotent. `reversal_of` is unique (an entry is reversed at most once, a reversal cannot be reversed). A `BEFORE INSERT` trigger refuses dates on or before the closed period (`PERIOD_CLOSED`); automatic postings move to the first open day and keep `original_date` |
+| `expenses` | operating costs and asset purchases paid in cash, by bank, or on credit (then a bill); voiding writes a reversing entry, never deletes |
+| `finance_settings` | per tenant: `closed_through` (forward-only period close), who closed and when |
+| `finance_queue` | work list for the poster, filled by triggers in the same transaction as the business event: `stock_movements` insert, `orders` becoming paid, `refunds` insert, order-related `waste_records` insert. Unique per (type, key) |
+
+Posting: the API drains `finance_queue` per tenant under a Redis lock (`FOR UPDATE SKIP LOCKED`, savepoint per unit, failed units retried with backoff and their error kept). Each unit's journal is written in the same transaction that deletes its queue row, so a sale is journalled exactly once. Reports drain first, and show `posting.pending/failing` so a number is never silently stale. Interval `FINANCE_POST_MS` (default 10 s; 0 in tests).
+
+Rules: sale paid → Cr sales (gross), Dr discount, Cr service, Cr tax, Dr cash / gateway / bank per payment; refund → Dr returns / service / tax, Cr where the money went; stock movements grouped per source document → inventory against COGS (sale), waste, transfer in transit, count variance, opening equity, or the receipt's payable/cash/bank with any rounding to purchase price variance. Manual journals cannot touch inventory, inventory in transit or payables (`AUTO_ONLY_ACCOUNT`). Only manual and cash-transfer entries can be reversed by hand; automatic ones are corrected through their source (refund, stock count, void expense).
+
+`tos_app` has SELECT/INSERT only on `journal_entries`, `journal_lines`, `supplier_payments`, `purchase_returns(_lines)`; the balance sheet cross-checks inventory = sum of stock ledger values, inventory in transit = transfers not yet received, payables = open bills.
+
 ## Migrations
 
 ```
@@ -98,6 +123,9 @@ packages/db/prisma/migrations/
   20261210000000_stock/            Phase 4 stock and recipes: 16 tables, order item recipe/cost columns, stock trigger setting,
                                    outlet → stock location trigger and backfill, partial unique indexes, CHECKs, append-only
                                    grants, RLS, eight inventory/recipe permissions added to existing system roles
+  20261211000000_finance/          Phase 5 purchasing and finance: 15 tables, receipt payment columns, composite tenant FKs,
+                                   CHECKs, journal balance/immutability/closed-period/reversal triggers, finance_queue triggers,
+                                   chart of accounts seed + backfill, RLS, grants, seven purchasing/finance permissions
 ```
 
 Apply with `pnpm db:migrate` (`prisma migrate deploy`, uses `DATABASE_OWNER_URL`).

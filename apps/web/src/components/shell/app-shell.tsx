@@ -30,7 +30,7 @@ function useStoredBool(key: string, initial: boolean) {
 }
 
 export function visibleNav(me: Me | undefined): NavItem[] {
-  const items = NAV.filter((n) => !n.perm || can(me, n.perm));
+  const items = NAV.filter((n) => !n.perm || (Array.isArray(n.perm) ? n.perm : [n.perm]).some((p) => can(me, p)));
   return me?.user.isPlatformAdmin ? [...items, PLATFORM_NAV] : items;
 }
 

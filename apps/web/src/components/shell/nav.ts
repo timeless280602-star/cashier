@@ -1,10 +1,11 @@
-import { Armchair, BookOpen, Boxes, QrCode, Building2, CalendarClock, ChefHat, ClipboardList, FlaskConical, Gauge, KeyRound, MonitorSmartphone, ReceiptText, Settings, ShieldCheck, Store, Users } from 'lucide-react';
+import { Armchair, BookOpen, Boxes, QrCode, Building2, CalendarClock, ChefHat, ClipboardList, FlaskConical, Gauge, KeyRound, Landmark, MonitorSmartphone, ReceiptText, Settings, ShieldCheck, Store, Truck, Users } from 'lucide-react';
 
 export interface NavItem {
   href: string;
   label: string;
   icon: typeof Gauge;
-  perm?: string;
+  /** shown when the member has this permission (or any of these) */
+  perm?: string | string[];
   /** sidebar section heading; items keep this order */
   group?: string;
 }
@@ -16,6 +17,8 @@ export const NAV: NavItem[] = [
   { href: '/app/catalog', label: 'Katalog', icon: BookOpen, perm: 'catalog.manage', group: 'Menu & stok' },
   { href: '/app/recipes', label: 'Resep & HPP', icon: FlaskConical, perm: 'recipes.manage', group: 'Menu & stok' },
   { href: '/app/stock', label: 'Stok', icon: Boxes, perm: 'inventory.read', group: 'Menu & stok' },
+  { href: '/app/purchasing', label: 'Pembelian', icon: Truck, perm: 'purchasing.read', group: 'Uang' },
+  { href: '/app/finance', label: 'Keuangan', icon: Landmark, perm: ['finance.read', 'finance.expense'], group: 'Uang' },
   { href: '/app/outlets', label: 'Outlet', icon: Store, group: 'Outlet' },
   { href: '/app/floor', label: 'Denah meja', icon: Armchair, perm: 'floor.manage', group: 'Outlet' },
   { href: '/app/self-order', label: 'QR self-order', icon: QrCode, perm: 'floor.manage', group: 'Outlet' },

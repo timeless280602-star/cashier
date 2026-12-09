@@ -37,6 +37,10 @@
   --info: #2d5b8a;
   --info-text: #2d5b8a;
   --info-bg: #e2ebf4;
+  /* chart marks (validated with the dataviz palette checks: light vs --surface) */
+  --chart-pos: #bb7053;
+  --chart-neg: #3a6ea5;
+  --chart-3: #7a8a2e;
   color-scheme: light;
 }
 .dark {
@@ -71,6 +75,9 @@
   --info: #9cc1e6;
   --info-text: #9cc1e6;
   --info-bg: #1f2c3a;
+  --chart-pos: #d27d58;
+  --chart-neg: #5b9ae0;
+  --chart-3: #8a9b38;
   color-scheme: dark;
 }
 

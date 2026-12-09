@@ -1,7 +1,8 @@
 'use client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ReceiptText } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { api, ApiError, qs, type Page } from '@/lib/api';
 import { can, useMe } from '@/lib/hooks';
@@ -17,7 +18,16 @@ import { Badge, Card, EmptyState, ErrorState, PageHeader, Pagination, TableSkele
 const time = (s: string) => new Date(s).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 export default function OrdersPage() {
+  return (
+    <Suspense>
+      <Orders />
+    </Suspense>
+  );
+}
+
+function Orders() {
   const me = useMe();
+  const sp = useSearchParams();
   const outlets = me.data?.tenant?.outlets ?? [];
   const [page, setPage] = useState(1);
   const [f, setF] = useState({ q: '', outletId: '', paymentStatus: '', fulfillmentStatus: '', from: '', to: '' });
@@ -27,7 +37,7 @@ export default function OrdersPage() {
     queryFn: () => api.get<Page<OrderListItem>>(`/orders${qs({ page, pageSize: 30, ...f })}`),
     placeholderData: (p) => p,
   });
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(sp.get('id'));
   const filtered = Object.values(f).some(Boolean);
 
   return (

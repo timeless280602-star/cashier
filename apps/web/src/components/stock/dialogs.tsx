@@ -9,6 +9,8 @@ import { KIND_LABEL, parseQty, q, unitChoices, WASTE_REASON, type InventoryItem 
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Field, Input, Select } from '@/components/ui/input';
+import { CashAccountSelect, SupplierSelect, useCashAccounts, useSuppliers } from '@/components/money/common';
+import { Segmented } from '@/components/money/tabs';
 
 export const useItems = () =>
   useQuery({ queryKey: ['inv-items'], queryFn: () => api.get<InventoryItem[]>('/inventory/items') });
@@ -135,6 +137,14 @@ export function ReceiveDialog({
   const refresh = useStockRefresh();
   const [kind, setKind] = useState<'receipt' | 'opening'>('receipt');
   const [supplier, setSupplier] = useState('');
+  const [supplierId, setSupplierId] = useState('');
+  const [payment, setPayment] = useState<'cash' | 'bank' | 'payable'>('cash');
+  const [payAccountId, setPayAccountId] = useState('');
+  const [dueOn, setDueOn] = useState('');
+  const suppliers = useSuppliers();
+  const cash = useCashAccounts();
+  const cashList = (cash.data ?? []).filter((a) => (payment === 'bank' ? a.systemKey !== 'CASH' && a.systemKey !== 'PETTY_CASH' : a.systemKey !== 'BANK' && a.systemKey !== 'GATEWAY'));
+  const payAcc = payAccountId || cashList.find((a) => a.systemKey === (payment === 'bank' ? 'BANK' : 'CASH'))?.id || cashList[0]?.id || '';
   const [reference, setReference] = useState('');
   const [lines, setLines] = useState<RLine[]>([blankR(presetItemId)]);
   const [error, setError] = useState('');
@@ -146,7 +156,9 @@ export function ReceiveDialog({
     Math.round((parseQty(l.qty) ?? 0) * (Number(l.price.replace(/\D/g, '')) || 0));
   const total = lines.reduce((a, l) => a + lineTotal(l), 0);
   const ready =
-    lines.length > 0 && lines.every((l) => l.itemId && (parseQty(l.qty) ?? 0) > 0 && l.price !== '');
+    lines.length > 0 &&
+    lines.every((l) => l.itemId && (parseQty(l.qty) ?? 0) > 0 && l.price !== '') &&
+    (kind === 'opening' || payment !== 'payable' || !!supplierId);
 
   const save = useMutation({
     mutationFn: () =>
@@ -154,8 +166,12 @@ export function ReceiveDialog({
         clientRef: key.current,
         locationId,
         kind,
-        supplierName: supplier.trim() || null,
+        supplierId: kind === 'receipt' && supplierId ? supplierId : null,
+        supplierName: kind === 'receipt' && !supplierId ? supplier.trim() || null : null,
         reference: reference.trim() || null,
+        payment: kind === 'opening' ? 'cash' : payment,
+        payAccountId: kind === 'receipt' && payment !== 'payable' ? payAcc || null : null,
+        dueOn: kind === 'receipt' && payment === 'payable' && dueOn ? dueOn : null,
         lines: lines.map((l) => ({
           itemId: l.itemId,
           qty: parseQty(l.qty),
@@ -165,8 +181,16 @@ export function ReceiveDialog({
           expiresOn: l.expiresOn || null,
         })),
       }),
-    onSuccess: () => {
-      toast.success(kind === 'opening' ? 'Saldo awal tercatat' : 'Penerimaan barang tercatat');
+    onSuccess: (r) => {
+      const res = r as { bill?: { number: string; dueOn: string } | null; priceChanges?: { name: string; unit: string; pct: number }[] };
+      toast.success(kind === 'opening' ? 'Saldo awal tercatat' : 'Penerimaan barang tercatat', {
+        description: res.bill ? `Tagihan ${res.bill.number} jatuh tempo ${res.bill.dueOn}` : undefined,
+      });
+      const up = (res.priceChanges ?? []).filter((c) => c.pct >= 5);
+      if (up.length)
+        toast.warning(`Harga naik: ${up.map((c) => `${c.name} +${c.pct.toLocaleString('id-ID')}%`).join(', ')}`, {
+          description: 'HPP rata-rata ikut naik. Cek harga jual di Resep & HPP.',
+        });
       refresh();
       onClose();
     },
@@ -214,15 +238,47 @@ export function ReceiveDialog({
       </div>
       {kind === 'receipt' && (
         <div className="mb-4 grid gap-3 sm:grid-cols-2">
-          <Field label="Pemasok (opsional)" htmlFor="rc-sup">
-            <Input
-              id="rc-sup"
-              value={supplier}
-              maxLength={80}
-              onChange={(e) => setSupplier(e.target.value)}
-              placeholder="mis. Toko Susu Segar"
-            />
+          <Field label="Pemasok" htmlFor="rc-supid" hint={supplierId ? undefined : 'Atau ketik nama toko di bawah untuk belanja sekali jalan'}>
+            <SupplierSelect id="rc-supid" value={supplierId} onChange={setSupplierId} suppliers={suppliers.data ?? []} allowNone="Tanpa pemasok terdaftar" />
           </Field>
+          {!supplierId ? (
+            <Field label="Nama toko (opsional)" htmlFor="rc-sup">
+              <Input
+                id="rc-sup"
+                value={supplier}
+                maxLength={80}
+                onChange={(e) => setSupplier(e.target.value)}
+                placeholder="mis. Pasar Kosambi"
+              />
+            </Field>
+          ) : (
+            <span className="hidden sm:block" />
+          )}
+          <div className="space-y-1.5">
+            <span className="block text-sm font-semibold">Dibayar</span>
+            <Segmented
+              label="Pembayaran"
+              value={payment}
+              onChange={(v) => {
+                setPayment(v);
+                setPayAccountId('');
+              }}
+              options={[
+                ['cash', 'Tunai'],
+                ['bank', 'Transfer'],
+                ['payable', 'Tempo'],
+              ]}
+            />
+          </div>
+          {payment === 'payable' ? (
+            <Field label="Jatuh tempo" htmlFor="rc-due" error={!supplierId ? 'Tempo perlu pemasok terdaftar' : undefined} hint="Kosong = sesuai tempo pemasok">
+              <Input id="rc-due" type="date" value={dueOn} onChange={(e) => setDueOn(e.target.value)} />
+            </Field>
+          ) : (
+            <Field label="Dari akun" htmlFor="rc-pay">
+              <CashAccountSelect id="rc-pay" value={payAcc} onChange={setPayAccountId} accounts={cashList} />
+            </Field>
+          )}
           <Field label="No. nota (opsional)" htmlFor="rc-ref">
             <Input
               id="rc-ref"

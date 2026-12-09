@@ -76,7 +76,7 @@ test('recipe drives stock and cost of goods; a stock take posts its variance', a
   await page.getByRole('link', { name: 'Stok' }).first().click();
   await page.getByRole('button', { name: 'Terima barang' }).click();
   const dlg = page.getByRole('dialog');
-  await dlg.getByLabel('Pemasok (opsional)').fill('Roastery Puntang');
+  await dlg.getByLabel('Nama toko (opsional)').fill('Roastery Puntang');
   await dlg.getByLabel('Bahan 1', { exact: true }).selectOption({ label: 'Biji kopi (g)' });
   await dlg.getByLabel('Jumlah', { exact: true }).fill('1');
   await dlg.getByLabel('Satuan bahan 1').selectOption('kg');
