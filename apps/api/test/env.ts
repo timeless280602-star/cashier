@@ -16,4 +16,5 @@ export const TEST_ENV: Record<string, string> = {
   SEED_ADMIN_PASSWORD: 'admin-pass-12345',
   PAYMENT_ALLOW_MOCK: 'true',
   MEDIA_DIR: '/tmp/tos-test-media',
+  SELF_ORDER_SWEEP_MS: '0',
 };

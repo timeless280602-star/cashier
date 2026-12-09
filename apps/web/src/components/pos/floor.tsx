@@ -102,7 +102,7 @@ export function Plane({ tables, now, selected, onPick }: { tables: FloorTable[];
         {tables.map((t) => {
           const s = t.session;
           const cls = ['tb', t.shape === 'round' ? 'round' : '', s ? 'busy' : '', s?.ready ? 'ready' : '', !s && t.reservation ? 'res' : ''].filter(Boolean).join(' ');
-          const desc = s ? `${s.guestCount} tamu, ${sinceShort(s.openedAt, now)}, sisa ${rp(s.due)}` : t.reservation ? `reservasi ${hhmm(t.reservation.startsAt)} atas nama ${t.reservation.customerName}` : `kosong, ${t.seats} kursi`;
+          const desc = (s ? `${s.guestCount} tamu, ${sinceShort(s.openedAt, now)}, sisa ${rp(s.due)}` : t.reservation ? `reservasi ${hhmm(t.reservation.startsAt)} atas nama ${t.reservation.customerName}` : `kosong, ${t.seats} kursi`) + (t.selfOrdersWaiting ? `, ${t.selfOrdersWaiting} pesanan QR belum bayar` : '');
           return (
             <button
               key={t.id}
@@ -124,6 +124,7 @@ export function Plane({ tables, now, selected, onPick }: { tables: FloorTable[];
                 <small>{t.seats} kursi</small>
               )}
               {s?.ready && <span className="tdot">Siap</span>}
+              {!!t.selfOrdersWaiting && <span className="tqr" title="Pesan lewat QR, belum bayar">QR {t.selfOrdersWaiting}</span>}
             </button>
           );
         })}

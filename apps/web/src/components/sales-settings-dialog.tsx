@@ -16,6 +16,7 @@ type Form = {
   taxEnabled: boolean; taxName: string; taxRate: string; taxIncludesService: boolean;
   serviceEnabled: boolean; serviceRate: string; serviceOrderTypes: OrderType[];
   kitchenTrigger: 'on_paid' | 'on_create'; receiptHeader: string; receiptFooter: string;
+  selfOrderEnabled: boolean; selfOrderExpiryMin: string; selfOrderTakeaway: boolean;
 };
 const toBp = (s: string) => Math.round(parseFloat(s.replace(',', '.') || '0') * 100);
 const fromBp = (bp: number) => String(bp / 100).replace('.', ',');
@@ -42,6 +43,7 @@ export function SalesSettingsDialog({ outlet, onClose }: { outlet: { id: string;
         taxEnabled: s.taxEnabled, taxName: s.taxName, taxRate: fromBp(s.taxRateBp), taxIncludesService: s.taxIncludesService,
         serviceEnabled: s.serviceEnabled, serviceRate: fromBp(s.serviceRateBp), serviceOrderTypes: s.serviceOrderTypes,
         kitchenTrigger: s.kitchenTrigger, receiptHeader: s.receiptHeader ?? '', receiptFooter: s.receiptFooter ?? '',
+        selfOrderEnabled: s.selfOrderEnabled, selfOrderExpiryMin: String(s.selfOrderExpiryMin), selfOrderTakeaway: s.selfOrderTakeaway,
       });
   }, [q.data, f]);
 
@@ -49,6 +51,7 @@ export function SalesSettingsDialog({ outlet, onClose }: { outlet: { id: string;
     taxEnabled: f.taxEnabled, taxName: f.taxName.trim(), taxRateBp: toBp(f.taxRate), taxIncludesService: f.taxIncludesService,
     serviceEnabled: f.serviceEnabled, serviceRateBp: toBp(f.serviceRate), serviceOrderTypes: f.serviceOrderTypes,
     kitchenTrigger: f.kitchenTrigger, receiptHeader: f.receiptHeader.trim() || null, receiptFooter: f.receiptFooter.trim() || null,
+    selfOrderEnabled: f.selfOrderEnabled, selfOrderExpiryMin: parseInt(f.selfOrderExpiryMin || '0', 10), selfOrderTakeaway: f.selfOrderTakeaway,
   };
   const save = useMutation({
     mutationFn: () => api.put(`/outlets/${outlet.id}/sales-settings`, body),
@@ -123,6 +126,28 @@ export function SalesSettingsDialog({ outlet, onClose }: { outlet: { id: string;
                 <option value="on_create">Saat pesanan dibuat</option>
               </Select>
             </Field>
+          </fieldset>
+          <fieldset className="space-y-3 border-t border-border pt-4">
+            <Check checked={f.selfOrderEnabled} onChange={(v) => upd({ selfOrderEnabled: v })}>
+              Self-order lewat QR <span className="text-muted">(tamu pesan dari HP, bayar di kasir)</span>
+            </Check>
+            {f.selfOrderEnabled && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field
+                  label="Batas bayar (menit)"
+                  htmlFor="ss-se"
+                  error={errs.fields.selfOrderExpiryMin}
+                  hint={f.kitchenTrigger === 'on_paid' ? 'Pesanan QR yang belum dibayar batal otomatis setelah ini (5–240).' : 'Tidak dipakai: pesanan langsung ke dapur, dibayar belakangan.'}
+                >
+                  <Input id="ss-se" className="max-w-[120px]" inputMode="numeric" value={f.selfOrderExpiryMin} disabled={f.kitchenTrigger !== 'on_paid'} onChange={(e) => upd({ selfOrderExpiryMin: e.target.value.replace(/\D/g, '').slice(0, 3) })} />
+                </Field>
+                <div className="pt-6">
+                  <Check checked={f.selfOrderTakeaway} onChange={(v) => upd({ selfOrderTakeaway: v })}>QR konter juga menerima bawa pulang</Check>
+                </div>
+              </div>
+            )}
+          </fieldset>
+          <fieldset className="space-y-3 border-t border-border pt-4">
             <Field label="Teks atas struk" htmlFor="ss-rh" error={errs.fields.receiptHeader}><Input id="ss-rh" maxLength={200} value={f.receiptHeader} onChange={(e) => upd({ receiptHeader: e.target.value })} placeholder="Contoh: NPWPD 12.345.678" /></Field>
             <Field label="Teks bawah struk" htmlFor="ss-rf" error={errs.fields.receiptFooter}><Input id="ss-rf" maxLength={200} value={f.receiptFooter} onChange={(e) => upd({ receiptFooter: e.target.value })} placeholder="Contoh: Terima kasih, sampai jumpa lagi" /></Field>
           </fieldset>

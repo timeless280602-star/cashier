@@ -31,6 +31,7 @@ import {
   Pencil,
   Armchair,
   Send,
+  QrCode,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -42,6 +43,7 @@ import { PosContext, usePos, type Approver, type DeviceInfo, type Modal, type Po
 import { Dialogs, DiscountEditor } from './dialogs';
 import { FloorPane, TableInspector } from './floor';
 import { useLive } from '@/lib/realtime';
+import { chime, useScanWedge, useSelfOrderQueue } from './selforder';
 
 const IC = { strokeWidth: 1.75, 'aria-hidden': true } as const;
 
@@ -79,6 +81,13 @@ function Station({ menu, dev, operator, onLock, refreshMenu }: { menu: PosMenu; 
   // other devices' changes arrive as hints; refetch what this screen shows
   useLive(dev.outlet.id, (e) => {
     if (e.topic === 'catalog' || e.topic === '*') refreshMenu();
+    if (e.topic === 'selforder' || e.topic === '*') {
+      qc.invalidateQueries({ queryKey: ['pos-selforders'] });
+      if (e.event === 'new') {
+        chime();
+        toast('Pesanan QR baru masuk', { description: 'Pelanggan akan membayar di kasir.', action: { label: 'Lihat', onClick: () => setModal({ k: 'selforders' }) } });
+      }
+    }
     if (e.topic === 'orders' || e.topic === 'floor' || e.topic === '*') {
       qc.invalidateQueries({ queryKey: ['floor'] });
       qc.invalidateQueries({ queryKey: ['table-session'] });
@@ -230,6 +239,28 @@ function Station({ menu, dev, operator, onLock, refreshMenu }: { menu: PosMenu; 
       setSel(null);
       setView('menu');
     },
+    reorder: (o) => {
+      const skipped: string[] = [];
+      const lines = o.items.flatMap((i) => {
+        const p = productById.get(i.productId);
+        if (!p || !p.isAvailable) {
+          skipped.push(i.name);
+          return [];
+        }
+        return [{ ...lineFor(p, i.modifiers.map((m) => m.optionId), i.qty), note: i.note ?? '' }];
+      });
+      if (cart.lines.length) {
+        setHeld((h) => [...h, { ...cart, heldAt: Date.now() }]);
+        toast(`${cart.label} ditahan otomatis.`);
+      }
+      const type: OrderType = o.type === 'dine_in' ? 'dine_in' : 'takeaway';
+      setCartState({ ...emptyCart(type), lines, customerName: o.customerName ?? '', tableLabel: o.tableLabel ?? '', label: o.customerName || `QR ${o.code}` });
+      setSel(null);
+      setModal(null);
+      setView('menu');
+      if (skipped.length) toast.warning(`Tidak dimuat karena habis atau tidak dijual: ${skipped.join(', ')}`);
+      else toast.success('Pesanan dimuat ke keranjang. Harga dihitung ulang dengan menu saat ini.');
+    },
     sendRound: async () => {
       const o = await x.submitCart();
       const label = cart.tableLabel;
@@ -240,6 +271,9 @@ function Station({ menu, dev, operator, onLock, refreshMenu }: { menu: PosMenu; 
       setView('floor');
     },
   };
+
+  // a barcode scanner aimed at the guest's phone opens that order straight away
+  useScanWedge(!modal, (code) => setModal({ k: 'selforders', code }));
 
   // "/" focuses search when not typing; Esc closes the cart sheet
   useEffect(() => {
@@ -288,6 +322,7 @@ function AppRail({ onLock }: { onLock: () => void }) {
     queryFn: () => api.get<{ total: number }>('/pos/orders?pageSize=1&fulfillmentStatus=pending'),
     refetchInterval: 30_000,
   });
+  const queue = useSelfOrderQueue();
   const initials = x.operator.name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
   return (
     <nav className="apprail" aria-label="Navigasi kasir">
@@ -297,6 +332,11 @@ function AppRail({ onLock }: { onLock: () => void }) {
       <button className="nav" onClick={() => x.setModal({ k: 'orders' })}>
         <ClipboardList size={20} {...IC} />Pesanan{open.data?.total ? <b className="num">{open.data.total}</b> : null}
       </button>
+      {(x.menu.settings.selfOrderEnabled || !!queue.data?.items.length) && (
+        <button className="nav" onClick={() => x.setModal({ k: 'selforders' })} aria-label={`Self-order, ${queue.data?.items.length ?? 0} menunggu bayar`}>
+          <QrCode size={20} {...IC} />Self-order{queue.data?.items.length ? <b className="num so-b">{queue.data.items.length}</b> : null}
+        </button>
+      )}
       <button className="nav" onClick={() => x.setModal({ k: 'held' })}>
         <Pause size={20} {...IC} />Tahan{x.held.length ? <b className="num">{x.held.length}</b> : null}
       </button>

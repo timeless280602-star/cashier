@@ -24,6 +24,7 @@ export type Modal =
   | { k: 'orders' }
   | { k: 'stock' }
   | { k: 'split'; order: OrderDetail }
+  | { k: 'selforders'; code?: string }
   | null;
 
 export interface PosX {
@@ -68,6 +69,8 @@ export interface PosX {
   startRound: (t: { sessionId: string; label: string }) => void;
   /** creates the order for the cart without taking payment (a table round) */
   sendRound: () => Promise<void>;
+  /** loads a lapsed self-order into the cart so the cashier can create it again */
+  reorder: (o: OrderDetail) => void;
 }
 
 export const PosContext = createContext<PosX | null>(null);

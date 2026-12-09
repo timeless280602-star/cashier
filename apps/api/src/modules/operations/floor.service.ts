@@ -36,14 +36,22 @@ export class FloorService {
     this.assertOutlet(auth, outletId);
     return this.db.tenant(ctx(auth), async (tx) => {
       await requireOutlet(tx, outletId);
-      const [areas, sessions, soon] = await Promise.all([
+      const now = new Date();
+      const [areas, sessions, soon, waiting] = await Promise.all([
         tx.diningArea.findMany({ where: { outletId }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], include: { tables: { where: { status: 'active' }, orderBy: { label: 'asc' } } } }),
         tx.tableSession.findMany({ where: { outletId, closedAt: null } }),
         tx.reservation.findMany({
           where: { outletId, status: 'booked', tableId: { not: null }, startsAt: { gte: new Date(Date.now() - 30 * 60_000), lte: new Date(Date.now() + 3 * 3_600_000) } },
           orderBy: { startsAt: 'asc' },
         }),
+        // guests at the table who ordered by QR and still have to pay at the counter
+        tx.order.groupBy({
+          by: ['tableId'],
+          where: { outletId, channel: 'self_order', paymentStatus: 'unpaid', cancelledAt: null, tableId: { not: null }, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+          _count: { _all: true },
+        }),
       ]);
+      const qr = new Map(waiting.map((w) => [w.tableId, w._count._all]));
       const orders = sessions.length
         ? await tx.order.findMany({
             where: { tableSessionId: { in: sessions.map((s) => s.id) }, fulfillmentStatus: { not: 'cancelled' } },
@@ -80,6 +88,7 @@ export class FloorService {
                 }
               : null,
             reservation: r ? { id: r.id, customerName: r.customerName, partySize: r.partySize, startsAt: r.startsAt } : null,
+            selfOrdersWaiting: qr.get(t.id) ?? 0,
           };
         }),
       }));

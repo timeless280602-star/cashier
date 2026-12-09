@@ -58,6 +58,8 @@ export interface FloorTable {
   h: number;
   session: null | { id: string; guestCount: number; openedAt: string; orders: number; total: number; due: number; ready: boolean };
   reservation: null | { id: string; customerName: string; partySize: number; startsAt: string };
+  /** guests who ordered from this table's QR and still have to pay at the counter */
+  selfOrdersWaiting?: number;
 }
 export interface FloorArea {
   id: string;

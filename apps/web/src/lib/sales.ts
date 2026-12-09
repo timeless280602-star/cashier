@@ -17,6 +17,9 @@ export interface OutletSettings extends PricingSettings {
   kitchenTrigger: 'on_paid' | 'on_create';
   receiptHeader: string | null;
   receiptFooter: string | null;
+  selfOrderEnabled: boolean;
+  selfOrderExpiryMin: number;
+  selfOrderTakeaway: boolean;
   isDefault: boolean;
 }
 export interface PosMenu {
@@ -53,7 +56,7 @@ export interface OrderItemRow {
   sku: string;
   qty: number;
   unitPrice: number;
-  modifiers: { groupName: string; name: string; priceDelta: number }[];
+  modifiers: { groupId: string; groupName: string; optionId: string; name: string; priceDelta: number }[];
   note: string | null;
   discountRule: { type: 'percent' | 'amount'; value: number } | null;
   gross: number;
@@ -74,7 +77,10 @@ export interface OrderDetail {
   type: OrderType;
   tableLabel: string | null;
   customerName: string | null;
+  customerPhone?: string | null;
   note: string | null;
+  /** self-order: cancelled automatically when still unpaid at this time */
+  expiresAt?: string | null;
   paymentStatus: PaymentStatus;
   fulfillmentStatus: FulfillmentStatus;
   sentToKitchenAt: string | null;
@@ -105,6 +111,7 @@ export interface OrderListItem {
   id: string;
   number: number;
   code: string;
+  channel?: 'pos' | 'self_order';
   outlet: { id: string; name: string; code: string };
   type: OrderType;
   tableLabel: string | null;

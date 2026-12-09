@@ -25,6 +25,8 @@ import { discountLabel, priceCart } from './cart';
 import { usePos, type Approver } from './context';
 import { Art } from './workstation';
 import { SplitModal } from './floor';
+import { SelfOrderModal } from './selforder';
+import { useNow } from '@/lib/operations';
 
 const IC = { strokeWidth: 1.75, 'aria-hidden': true } as const;
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : 'Terjadi kesalahan');
@@ -58,6 +60,8 @@ function ModalSwitch() {
       return <StockModal />;
     case 'split':
       return <SplitModal order={m.order} />;
+    case 'selforders':
+      return <SelfOrderModal code={m.code} />;
   }
 }
 
@@ -396,6 +400,7 @@ function QrisWait({ pending, onPaid, onCancel }: { pending: { order: OrderDetail
 // ------------------------------------------------------------ receipt + print
 function ReceiptModal({ order, change }: { order: OrderDetail; change: number | null }) {
   const x = usePos();
+  const stations = useStationNames(x.dev.outlet.id);
   const [print, setPrint] = useState<'receipt' | 'kitchen' | null>(null);
   useEffect(() => {
     if (!print) return;
@@ -436,13 +441,24 @@ function ReceiptModal({ order, change }: { order: OrderDetail; change: number | 
           <div><small>Status pesanan</small><span className={`badge b-sq ${tone(ft)}`}><i />{fl}</span><small>{ORDER_TYPE_LABEL[order.type]}{order.tableLabel ? ` · Meja ${order.tableLabel}` : ''}{order.sentToKitchenAt ? ' · masuk antrean dapur' : ''}</small></div>
         </div>
       </div>
-      {print && createPortal(<PrintSlip order={order} kind={print} tenant={x.dev.tenant.name} cashier={x.operator.name} />, document.body)}
+      {print && createPortal(<PrintSlip order={order} kind={print} tenant={x.dev.tenant.name} cashier={x.operator.name} stations={stations} />, document.body)}
     </Modal>
   );
 }
 
-export function PrintSlip({ order, kind, tenant, cashier }: { order: OrderDetail; kind: 'receipt' | 'kitchen'; tenant: string; cashier: string }) {
+/** Station names for kitchen tickets (one ticket per station). */
+function useStationNames(outletId: string) {
+  const q = useQuery({
+    queryKey: ['pos-stations', outletId],
+    queryFn: () => api.get<{ id: string; name: string; status: string }[]>(`/stations?outletId=${outletId}`),
+    staleTime: 5 * 60_000,
+  });
+  return new Map((q.data ?? []).map((s) => [s.id, s.name]));
+}
+
+export function PrintSlip({ order, kind, tenant, cashier, stations }: { order: OrderDetail; kind: 'receipt' | 'kitchen'; tenant: string; cashier: string; stations?: Map<string, string> }) {
   const when = new Date(order.createdAt).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+  if (kind === 'kitchen') return <KitchenTickets order={order} stations={stations ?? new Map()} />;
   return (
     <div className="print-slip">
       <div className="ps-c">
@@ -452,7 +468,7 @@ export function PrintSlip({ order, kind, tenant, cashier }: { order: OrderDetail
         {kind === 'receipt' && order.pricing.receiptHeader && <div>{order.pricing.receiptHeader}</div>}
       </div>
       <div className="ps-hr" />
-      <div className="ps-row"><span>{kind === 'kitchen' ? 'TIKET DAPUR' : 'No.'}</span><b>{orderNo(order.number)}</b></div>
+      <div className="ps-row"><span>No.</span><b>{orderNo(order.number)}</b></div>
       <div className="ps-row"><span>{ORDER_TYPE_LABEL[order.type]}{order.tableLabel ? ` · Meja ${order.tableLabel}` : ''}</span><span>{when}</span></div>
       {order.customerName && <div className="ps-row"><span>Pelanggan</span><span>{order.customerName}</span></div>}
       {kind === 'receipt' && <div className="ps-row"><span>Kasir</span><span>{cashier}</span></div>}
@@ -485,6 +501,43 @@ export function PrintSlip({ order, kind, tenant, cashier }: { order: OrderDetail
           {order.pricing.receiptFooter && <div className="ps-c">{order.pricing.receiptFooter}</div>}
         </>
       )}
+    </div>
+  );
+}
+
+/**
+ * Kitchen tickets for outlets without a KDS screen: one slip per station (Bar, Dapur, …) with the
+ * table or takeaway, quantities, options and notes in large type; a page break between stations.
+ */
+function KitchenTickets({ order, stations }: { order: OrderDetail; stations: Map<string, string> }) {
+  const items = order.items.filter((i) => i.status !== 'cancelled');
+  const groups = new Map<string, typeof items>();
+  for (const i of items) {
+    const k = i.stationId ?? '';
+    groups.set(k, [...(groups.get(k) ?? []), i]);
+  }
+  const when = new Date(order.sentToKitchenAt ?? order.createdAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+  const list = [...groups.entries()];
+  return (
+    <div className="print-slip">
+      {list.map(([sid, its], n) => (
+        <div className="ps-ticket" key={sid || 'none'}>
+          <div className="ps-st">{(stations.get(sid) ?? (sid ? 'Stasiun' : 'Dapur')).toUpperCase()}{list.length > 1 ? ` · ${n + 1}/${list.length}` : ''}</div>
+          <div className="ps-row ps-big"><b>{orderNo(order.number)}</b><b>{order.tableLabel ? `MEJA ${order.tableLabel}` : ORDER_TYPE_LABEL[order.type].toUpperCase()}</b></div>
+          <div className="ps-row"><span>{order.customerName ?? ''}{order.channel === 'self_order' ? ' · QR' : ''}</span><span>{when}</span></div>
+          <div className="ps-hr" />
+          {its.map((i) => (
+            <div key={i.id} className="ps-item">
+              <div className="ps-kq"><b>{i.qty}×</b> {i.name}</div>
+              {i.modifiers.length > 0 && <div className="ps-sub">{i.modifiers.map((m) => m.name).join(', ')}</div>}
+              {i.note && <div className="ps-sub">» {i.note}</div>}
+            </div>
+          ))}
+          {order.note && <><div className="ps-hr" /><div className="ps-sub">Catatan: {order.note}</div></>}
+          <div className="ps-hr" />
+          <div className="ps-c">{order.code}</div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -573,8 +626,9 @@ function OrdersModal() {
   );
 }
 
-function OrderInspector({ id, onBack }: { id: string; onBack: () => void }) {
+export function OrderInspector({ id, onBack }: { id: string; onBack: () => void }) {
   const x = usePos();
+  const stations = useStationNames(x.dev.outlet.id);
   const qc = useQueryClient();
   const o = useQuery({ queryKey: ['pos-order', id], queryFn: () => api.get<OrderDetail>(`/orders/${id}`) });
   const [mode, setMode] = useState<'void' | 'refund' | null>(null);
@@ -590,7 +644,9 @@ function OrderInspector({ id, onBack }: { id: string; onBack: () => void }) {
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['pos-order', id] });
     qc.invalidateQueries({ queryKey: ['pos-orders-open'] });
+    qc.invalidateQueries({ queryKey: ['pos-selforders'] });
   };
+  const now = useNow(1000);
   const step = useMutation({
     mutationFn: (to: string) => api.patch<OrderDetail>(`/orders/${id}/fulfillment`, { status: to }),
     onSuccess: refresh,
@@ -632,6 +688,9 @@ function OrderInspector({ id, onBack }: { id: string; onBack: () => void }) {
   const refundable = d.paidTotal - d.refundedTotal;
   const [pl] = PAYMENT_LABEL[d.paymentStatus];
   const [fl] = FULFILLMENT_LABEL[d.fulfillmentStatus];
+  const selfOrder = d.channel === 'self_order';
+  const expiresIn = d.expiresAt && d.paidTotal === 0 && d.fulfillmentStatus !== 'cancelled' ? new Date(d.expiresAt).getTime() - now : null;
+  const lapsed = selfOrder && d.paidTotal === 0 && ((expiresIn !== null && expiresIn <= 0) || (d.fulfillmentStatus === 'cancelled' && !!d.cancelReason?.startsWith('Kedaluwarsa')));
   return (
     <Modal
       wide
@@ -646,7 +705,8 @@ function OrderInspector({ id, onBack }: { id: string; onBack: () => void }) {
           {d.paidTotal === 0 && d.fulfillmentStatus !== 'cancelled' && <button className="btn danger" onClick={() => setMode('void')}>Batalkan</button>}
           {refundable > 0 && <button className="btn" onClick={() => { setMode('refund'); setAmount(String(refundable)); }}>Refund</button>}
           {next && d.fulfillmentStatus !== 'cancelled' && <button className="btn dark" disabled={step.isPending} onClick={() => step.mutate(next[0])}><Check size={16} {...IC} />{next[1]}</button>}
-          {d.due > 0 && d.fulfillmentStatus !== 'cancelled' && d.refundedTotal === 0 && <button className="btn pri" onClick={() => x.setModal({ k: 'pay', target: d })}>Bayar {rp(d.due)}</button>}
+          {lapsed && <button className="btn dark" onClick={() => x.reorder(d)}><Play size={16} {...IC} />Buat ulang di kasir</button>}
+          {d.due > 0 && d.fulfillmentStatus !== 'cancelled' && d.refundedTotal === 0 && !lapsed && <button className="btn pri" data-af onClick={() => x.setModal({ k: 'pay', target: d })}>Bayar {rp(d.due)}</button>}
         </>
       }
     >
@@ -666,6 +726,19 @@ function OrderInspector({ id, onBack }: { id: string; onBack: () => void }) {
           ))}
         </div>
         <div style={{ borderLeft: '1px solid var(--line)', padding: 16, display: 'grid', gap: 12, alignContent: 'start', background: 'var(--raised)' }}>
+          {selfOrder && (
+            <div className={`so-card${lapsed ? ' lapsed' : ''}`}>
+              <div className="so-k"><QrCode size={14} {...IC} />Self-order{d.tableLabel ? ` · Meja ${d.tableLabel}` : ''}</div>
+              <b className="h">{d.customerName ?? 'Tamu'}</b>
+              {d.customerPhone && <a className="so-ph num" href={`tel:${d.customerPhone}`}>{d.customerPhone}</a>}
+              {d.note && <span className="so-note">“{d.note}”</span>}
+              {lapsed ? (
+                <span className="badge b-bad">Kedaluwarsa, belum dibayar</span>
+              ) : expiresIn !== null ? (
+                <span className={`badge ${expiresIn < 3 * 60_000 ? 'b-bad' : expiresIn < 6 * 60_000 ? 'b-warn' : 'b-neu'}`}>Batas bayar <span className="num">{Math.floor(expiresIn / 60000)}:{String(Math.floor((expiresIn % 60000) / 1000)).padStart(2, '0')}</span></span>
+              ) : null}
+            </div>
+          )}
           <div className="stat" style={{ gridTemplateColumns: '1fr' }}>
             <div><small>Pembayaran</small><b>{pl}</b><small>Dibayar {rp(d.paidTotal)}{d.refundedTotal ? ` · refund ${rp(d.refundedTotal)}` : ''}</small></div>
             <div style={{ borderLeft: 0, borderTop: '1px solid var(--line)' }}><small>Pesanan</small><b>{fl}</b><small>{ORDER_TYPE_LABEL[d.type]}{d.tableLabel ? ` · Meja ${d.tableLabel}` : ''}{!d.sentToKitchenAt && d.fulfillmentStatus === 'pending' ? ' · masuk dapur setelah lunas' : ''}</small></div>
@@ -706,7 +779,7 @@ function OrderInspector({ id, onBack }: { id: string; onBack: () => void }) {
           )}
         </div>
       </div>
-      {print && createPortal(<PrintSlip order={d} kind={print} tenant={x.dev.tenant.name} cashier={x.operator.name} />, document.body)}
+      {print && createPortal(<PrintSlip order={d} kind={print} tenant={x.dev.tenant.name} cashier={x.operator.name} stations={stations} />, document.body)}
     </Modal>
   );
 }

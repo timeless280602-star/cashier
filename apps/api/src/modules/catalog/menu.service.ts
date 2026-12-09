@@ -8,6 +8,9 @@ export interface OutletSettings extends PricingSettings {
   kitchenTrigger: 'on_paid' | 'on_create';
   receiptHeader: string | null;
   receiptFooter: string | null;
+  selfOrderEnabled: boolean;
+  selfOrderExpiryMin: number;
+  selfOrderTakeaway: boolean;
   /** true while the outlet still runs on defaults nobody has confirmed */
   isDefault: boolean;
 }
@@ -24,12 +27,14 @@ export interface MenuProduct {
   groups: ModifierGroupDef[];
 }
 
+export const SELF_ORDER_DEFAULTS = { selfOrderEnabled: false, selfOrderExpiryMin: 15, selfOrderTakeaway: true };
+
 @Injectable()
 export class MenuService {
   async settings(tx: Tx, outletId: string): Promise<OutletSettings> {
     const s = await tx.outletSalesSettings.findUnique({ where: { outletId } });
     if (!s)
-      return { ...DEFAULT_PRICING_SETTINGS, kitchenTrigger: 'on_paid', receiptHeader: null, receiptFooter: null, isDefault: true };
+      return { ...DEFAULT_PRICING_SETTINGS, kitchenTrigger: 'on_paid', receiptHeader: null, receiptFooter: null, ...SELF_ORDER_DEFAULTS, isDefault: true };
     return {
       taxEnabled: s.taxEnabled,
       taxName: s.taxName,
@@ -41,6 +46,9 @@ export class MenuService {
       kitchenTrigger: s.kitchenTrigger,
       receiptHeader: s.receiptHeader,
       receiptFooter: s.receiptFooter,
+      selfOrderEnabled: s.selfOrderEnabled,
+      selfOrderExpiryMin: s.selfOrderExpiryMin,
+      selfOrderTakeaway: s.selfOrderTakeaway,
       isDefault: false,
     };
   }

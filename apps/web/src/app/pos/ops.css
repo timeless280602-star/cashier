@@ -88,6 +88,7 @@
 .pos .tb.ready{border-color:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 35%,transparent)}
 .pos .tb.res{border-color:var(--info);border-style:dashed}
 .pos .tb[aria-pressed=true]{box-shadow:0 0 0 3px var(--copper);border-color:var(--copper)}
+.pos .tb .tqr{position:absolute;bottom:-7px;right:-7px;height:20px;padding:0 6px;border-radius:4px;background:var(--warnb);color:var(--warn);border:1px solid color-mix(in srgb,var(--warn) 35%,transparent);font-size:11px;font-weight:700;display:grid;place-items:center;font-variant-numeric:tabular-nums}
 .pos .tb .tdot{position:absolute;top:-7px;right:-7px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:var(--ok);color:#fff;font-size:11px;font-weight:700;display:grid;place-items:center}
 .pos .F .flist{display:none}
 /* the inspector reuses the order rail frame */
@@ -132,3 +133,37 @@
 /* Tailwind preflight makes svg block-level; keep icons inline with their text */
 .pos .tb small,.pos .ti .tih .sub>span{display:inline-flex;align-items:center;gap:4px}
 .pos .ti .resv b{display:inline-flex;align-items:center;gap:6px}
+
+/* ---------------------------------------------------------------- self-order (Phase 3b) */
+.pos .soq-find{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--band)}
+.pos .soq-code{font-family:var(--font-display);font-weight:700;letter-spacing:.14em;font-size:20px;height:52px}
+.pos .soq-code::placeholder{font-family:var(--font-sans);font-weight:400;letter-spacing:0;font-size:15px}
+.pos .soq-find .btn{min-height:52px}
+.pos .soq-err{padding:8px 16px 0}
+.pos .soq-hint{display:flex;align-items:center;gap:6px;font-size:12px;padding:8px 16px 10px;border-bottom:1px solid var(--line)}
+.pos .soq{list-style:none;margin:0;padding:0;max-height:min(60dvh,560px);overflow:auto}
+.pos .soq li{border-bottom:1px solid var(--line)}
+.pos .soq-row{width:100%;display:grid;grid-template-columns:118px minmax(0,1fr) auto 112px;gap:14px;align-items:center;padding:12px 16px;text-align:left;background:var(--surf)}
+.pos .soq-row:hover{background:var(--raised)}
+.pos .soq-c{font-family:var(--font-display);font-weight:800;font-size:20px;letter-spacing:.12em;color:var(--ink)}
+.pos .soq-who{display:grid;gap:1px}
+.pos .soq-who small{font-size:12px;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pos .soq-who .soq-items{color:var(--ink)}
+.pos .soq-t{text-align:right;font-size:16px}
+.pos .soq-cam{position:relative;margin:12px 16px;border-radius:8px;overflow:hidden;background:#000;aspect-ratio:16/9;max-height:320px}
+.pos .soq-cam video{width:100%;height:100%;object-fit:cover;display:block}
+.pos .soq-cam::after{content:"";position:absolute;inset:18% 30%;border:2px solid rgba(255,255,255,.85);border-radius:10px;box-shadow:0 0 0 999px rgba(0,0,0,.35)}
+.pos .soq-cam-bar{position:absolute;left:0;right:0;bottom:0;z-index:1;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;color:#fff;font-size:13px;background:linear-gradient(transparent,rgba(0,0,0,.6))}
+.pos .A .nav b.so-b{background:var(--warn);color:#fff}
+.pos .so-card{display:grid;gap:4px;padding:12px;border:1px solid var(--line);border-left:3px solid var(--act);border-radius:6px;background:var(--surf)}
+.pos .so-card.lapsed{border-left-color:var(--bad)}
+.pos .so-card .so-k{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2)}
+.pos .so-card .so-ph{font-size:13px;color:var(--info);text-decoration:none}
+.pos .so-card .so-note{font-size:13px;color:var(--ink2)}
+.pos .so-card .badge{justify-self:start;margin-top:4px}
+@container pos (max-width:760px){
+  .pos .soq-row{grid-template-columns:96px minmax(0,1fr) auto;row-gap:6px}
+  .pos .soq-row .soq-t{grid-column:3;grid-row:1}
+  .pos .soq-row .badge{grid-column:2/4;justify-self:start}
+  .pos .soq-find{grid-template-columns:minmax(0,1fr) auto}
+}

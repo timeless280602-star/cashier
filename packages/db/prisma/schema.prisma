@@ -469,6 +469,12 @@ model OutletSalesSettings {
   kitchenTrigger     KitchenTrigger @default(on_paid) @map("kitchen_trigger")
   receiptHeader      String?        @map("receipt_header")
   receiptFooter      String?        @map("receipt_footer")
+  /// Phase 3b: customers order from a QR code and pay at the cashier
+  selfOrderEnabled   Boolean        @default(false) @map("self_order_enabled")
+  /// an unpaid self-order is cancelled after this many minutes
+  selfOrderExpiryMin Int            @default(15) @map("self_order_expiry_min")
+  /// the counter QR may also take takeaway orders
+  selfOrderTakeaway  Boolean        @default(true) @map("self_order_takeaway")
   updatedAt          DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
   outlet             Outlet         @relation(fields: [tenantId, outletId], references: [tenantId, id], onDelete: Cascade)
 
@@ -501,7 +507,13 @@ model Order {
   tableId            String?           @map("table_id") @db.Uuid
   tableSessionId     String?           @map("table_session_id") @db.Uuid
   customerName       String?           @map("customer_name")
+  customerPhone      String?           @map("customer_phone")
   note               String?
+  /// self-order: secret for the customer's status page (never the short code)
+  trackToken         String?           @unique @map("track_token")
+  /// self-order: cancelled automatically when still unpaid at this time
+  expiresAt          DateTime?         @map("expires_at") @db.Timestamptz(3)
+  selfOrderPointId   String?           @map("self_order_point_id") @db.Uuid
   paymentStatus      PaymentStatus     @default(unpaid) @map("payment_status")
   fulfillmentStatus  FulfillmentStatus @default(pending) @map("fulfillment_status")
   sentToKitchenAt    DateTime?         @map("sent_to_kitchen_at") @db.Timestamptz(3)
@@ -519,7 +531,8 @@ model Order {
   refundedTotal      BigInt            @default(0) @map("refunded_total")
   pricing            Json // settings snapshot: rates and names applied
   discountApprovedBy String?           @map("discount_approved_by") @db.Uuid
-  createdBy          String            @map("created_by") @db.Uuid
+  /// null only for self-orders placed by a customer
+  createdBy          String?           @map("created_by") @db.Uuid
   completedAt        DateTime?         @map("completed_at") @db.Timestamptz(3)
   cancelledAt        DateTime?         @map("cancelled_at") @db.Timestamptz(3)
   cancelReason       String?           @map("cancel_reason")
@@ -537,6 +550,7 @@ model Order {
   @@unique([outletId, businessDate, number])
   @@unique([outletId, code])
   @@index([tenantId, outletId, createdAt(sort: Desc)])
+  @@index([expiresAt])
   @@index([tableSessionId])
   @@map("orders")
 }
@@ -795,4 +809,21 @@ model Reservation {
   @@unique([tenantId, id])
   @@index([outletId, startsAt])
   @@map("reservations")
+}
+
+/// A QR code customers scan to order: one per table, plus one counter code per outlet. Rotating a
+/// code revokes the old token so printed codes that walked away stop working.
+model SelfOrderPoint {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  outletId  String    @map("outlet_id") @db.Uuid
+  tableId   String?   @map("table_id") @db.Uuid
+  token     String    @unique
+  createdBy String?   @map("created_by") @db.Uuid
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@index([outletId])
+  @@map("self_order_points")
 }

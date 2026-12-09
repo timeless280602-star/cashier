@@ -2,11 +2,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
 
-export type Topic = 'kds' | 'orders' | 'floor' | 'reservations' | 'catalog';
+export type Topic = 'kds' | 'orders' | 'floor' | 'reservations' | 'catalog' | 'selforder';
 export interface ChangeEvent {
   topic: Topic | '*';
   orderId?: string;
   tableId?: string;
+  /** selforder: new | held | expired */
+  event?: string;
 }
 
 // One socket per tab, shared by every screen that listens. It goes through the web origin

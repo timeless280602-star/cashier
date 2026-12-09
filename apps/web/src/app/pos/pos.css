@@ -262,5 +262,9 @@
   .print-slip .ps-sub{padding-left:12px;font-size:11px}
   .print-slip .ps-item{margin-bottom:3px}
   .print-slip .ps-total{font-weight:700;font-size:14px;margin-top:4px}
+  .print-slip .ps-ticket+.ps-ticket{break-before:page}
+  .print-slip .ps-st{text-align:center;font-weight:700;font-size:15px;border:1.5px solid #000;padding:2px 0;margin-bottom:6px;letter-spacing:.06em}
+  .print-slip .ps-big{font-size:15px}
+  .print-slip .ps-kq{font-size:14px;line-height:1.3}
 }
 @container pos (max-width:1100px){.pos .A .astrip .right{display:none}}

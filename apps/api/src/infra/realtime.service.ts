@@ -11,7 +11,7 @@ import { RedisService } from './redis.service';
 
 export const REALTIME_PATH = '/api/v1/rt';
 /** What changed; clients refetch the matching query. Payloads never carry business data. */
-export type RealtimeTopic = 'kds' | 'orders' | 'floor' | 'reservations' | 'catalog';
+export type RealtimeTopic = 'kds' | 'orders' | 'floor' | 'reservations' | 'catalog' | 'selforder';
 
 const parseCookies = (header?: string) =>
   Object.fromEntries(

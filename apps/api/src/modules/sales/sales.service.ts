@@ -40,6 +40,13 @@ export function businessDate(timezone: string, at = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
 }
 
+export interface CartInput {
+  type: OrderCreateInput['type'];
+  discount?: OrderCreateInput['discount'];
+  lines: { productId: string; qty: number; optionIds: string[]; note?: string | null; discount?: OrderCreateInput['lines'][number]['discount'] }[];
+}
+type Priced = Awaited<ReturnType<SalesService['priceCart']>>;
+
 export interface ActorMeta {
   ip?: string;
 }
@@ -85,37 +92,10 @@ export class SalesService {
           if (ses.closedAt) throw conflict('TABLE_CLOSED', 'Meja ini sudah ditutup');
           table = { id: ses.table.id, label: ses.table.label, sessionId: ses.id };
         }
-        const settings = await this.menu.settings(tx, outletId);
-        const products = new Map((await this.menu.products(tx, outletId, [...new Set(input.lines.map((l) => l.productId))])).map((p) => [p.id, p]));
-
-        const lines = input.lines.map((l, i) => {
-          const p = products.get(l.productId);
-          if (!p) throw badRequest('PRODUCT_NOT_SOLD_HERE', 'Menu tidak dijual di outlet ini', { lineIndex: i });
-          if (!p.isAvailable) throw conflict('PRODUCT_SOLD_OUT', `${p.name} sedang habis`);
-          const sel = resolveSelection(p.price, p.groups, l.optionIds);
-          if (sel.problems.length)
-            throw badRequest('INVALID_MODIFIERS', `${p.name}: ${problemMessage(sel.problems[0]!)}`, { lineIndex: i, problems: sel.problems });
-          return { p, l, sel };
-        });
-
+        const { settings, lines, priced } = await this.priceCart(tx, outletId, input);
         const hasDiscount = !!input.discount || input.lines.some((l) => l.discount);
         const discountApprovedBy = hasDiscount ? await this.approval.require(tx, auth, 'sales.discount', outletId, input.approver) : null;
-
-        let priced;
-        try {
-          priced = priceOrder(
-            { type: input.type, discount: input.discount, lines: lines.map(({ l, sel }) => ({ unitPrice: sel.unitPrice, qty: l.qty, discount: l.discount })) },
-            settings,
-          );
-        } catch (e) {
-          if (e instanceof PricingError) throw badRequest(e.code, e.message, { lineIndex: e.lineIndex });
-          throw e;
-        }
-        if (priced.total !== input.expectedTotal)
-          throw new AppError(HttpStatus.CONFLICT, 'TOTAL_MISMATCH', 'Total di kasir berbeda dengan server. Muat ulang menu lalu coba lagi.', {
-            serverTotal: priced.total,
-            posTotal: input.expectedTotal,
-          });
+        this.assertTotal(priced.total, input.expectedTotal);
 
         const { bdate, number: last_no, code } = await this.allocate(tx, auth.tenant.id, outletId, outlet.timezone);
         const now = new Date();
@@ -147,35 +127,10 @@ export class SalesService {
             service: BigInt(priced.service),
             tax: BigInt(priced.tax),
             total: BigInt(priced.total),
-            pricing: { ...priced.applied, kitchenTrigger: settings.kitchenTrigger, receiptHeader: settings.receiptHeader, receiptFooter: settings.receiptFooter },
+            pricing: this.pricingSnapshot(priced, settings),
             discountApprovedBy,
             createdBy: auth.user.id,
-            items: {
-              create: lines.map(({ p, l, sel }, i) => {
-                const pl = priced.lines[i]!;
-                return {
-                  // tenant_id comes from the order through the composite (tenant_id, order_id) key
-                  productId: p.id,
-                  position: i,
-                  name: p.name,
-                  sku: p.sku,
-                  basePrice: BigInt(p.price),
-                  unitPrice: BigInt(sel.unitPrice),
-                  qty: l.qty,
-                  modifiers: sel.modifiers as unknown as Prisma.InputJsonValue,
-                  note: l.note ?? null,
-                  discountType: l.discount?.type ?? null,
-                  discountValue: l.discount ? BigInt(l.discount.value) : null,
-                  gross: BigInt(pl.gross),
-                  itemDiscount: BigInt(pl.itemDiscount),
-                  orderDiscount: BigInt(pl.orderDiscount),
-                  net: BigInt(pl.net),
-                  service: BigInt(pl.service),
-                  tax: BigInt(pl.tax),
-                  total: BigInt(pl.total),
-                };
-              }),
-            },
+            items: { create: this.itemRows({ lines, priced }) },
           },
           include: ORDER_INCLUDE,
         });
@@ -291,6 +246,7 @@ export class SalesService {
           id: o.id,
           number: o.number,
           code: o.code,
+          channel: o.channel,
           outlet: o.outlet,
           type: o.type,
           tableLabel: o.tableLabel,
@@ -613,10 +569,77 @@ export class SalesService {
     }
   }
 
+  // ================================================================ cart pricing (shared with self-order)
+
+  /** Validates the lines against the outlet's live menu and prices them with the outlet's rules. */
+  async priceCart(tx: Tx, outletId: string, cart: CartInput) {
+    const settings = await this.menu.settings(tx, outletId);
+    const products = new Map((await this.menu.products(tx, outletId, [...new Set(cart.lines.map((l) => l.productId))])).map((p) => [p.id, p]));
+    const lines = cart.lines.map((l, i) => {
+      const p = products.get(l.productId);
+      if (!p) throw badRequest('PRODUCT_NOT_SOLD_HERE', 'Menu tidak dijual di outlet ini', { lineIndex: i });
+      if (!p.isAvailable) throw conflict('PRODUCT_SOLD_OUT', `${p.name} sedang habis`);
+      const sel = resolveSelection(p.price, p.groups, l.optionIds);
+      if (sel.problems.length) throw badRequest('INVALID_MODIFIERS', `${p.name}: ${problemMessage(sel.problems[0]!)}`, { lineIndex: i, problems: sel.problems });
+      return { p, l, sel };
+    });
+    try {
+      const priced = priceOrder(
+        { type: cart.type, discount: cart.discount, lines: lines.map(({ l, sel }) => ({ unitPrice: sel.unitPrice, qty: l.qty, discount: l.discount })) },
+        settings,
+      );
+      return { settings, lines, priced };
+    } catch (e) {
+      if (e instanceof PricingError) throw badRequest(e.code, e.message, { lineIndex: e.lineIndex });
+      throw e;
+    }
+  }
+
+  assertTotal(serverTotal: number, shownTotal: number) {
+    if (serverTotal !== shownTotal)
+      throw new AppError(HttpStatus.CONFLICT, 'TOTAL_MISMATCH', 'Total di layar berbeda dengan server. Muat ulang menu lalu coba lagi.', {
+        serverTotal,
+        posTotal: shownTotal,
+      });
+  }
+
+  pricingSnapshot(priced: Priced['priced'], settings: Priced['settings']) {
+    return { ...priced.applied, kitchenTrigger: settings.kitchenTrigger, receiptHeader: settings.receiptHeader, receiptFooter: settings.receiptFooter };
+  }
+
+  itemRows({ lines, priced }: Pick<Priced, 'lines' | 'priced'>) {
+    return lines.map(({ p, l, sel }, i) => {
+      const pl = priced.lines[i]!;
+      return {
+        // tenant_id comes from the order through the composite (tenant_id, order_id) key
+        productId: p.id,
+        position: i,
+        name: p.name,
+        sku: p.sku,
+        basePrice: BigInt(p.price),
+        unitPrice: BigInt(sel.unitPrice),
+        qty: l.qty,
+        modifiers: sel.modifiers as unknown as Prisma.InputJsonValue,
+        note: l.note ?? null,
+        discountType: l.discount?.type ?? null,
+        discountValue: l.discount ? BigInt(l.discount.value) : null,
+        gross: BigInt(pl.gross),
+        itemDiscount: BigInt(pl.itemDiscount),
+        orderDiscount: BigInt(pl.orderDiscount),
+        net: BigInt(pl.net),
+        service: BigInt(pl.service),
+        tax: BigInt(pl.tax),
+        total: BigInt(pl.total),
+      };
+    });
+  }
+
   // ================================================================ helpers
 
-  private assertPayable(o: { fulfillmentStatus: string; total: bigint; paidTotal: bigint; refundedTotal: bigint }) {
+  private assertPayable(o: { fulfillmentStatus: string; total: bigint; paidTotal: bigint; refundedTotal: bigint; expiresAt: Date | null }) {
     if (o.fulfillmentStatus === 'cancelled') throw conflict('ORDER_CANCELLED', 'Pesanan sudah dibatalkan');
+    if (o.expiresAt && o.paidTotal === 0n && o.expiresAt <= new Date())
+      throw conflict('ORDER_EXPIRED', 'Pesanan self-order ini sudah kedaluwarsa. Buat ulang pesanannya di kasir.');
     if (o.refundedTotal > 0n) throw conflict('ORDER_REFUNDED', 'Pesanan sudah direfund');
     if (o.paidTotal >= o.total) throw conflict('ALREADY_PAID', 'Pesanan sudah lunas');
   }
@@ -688,7 +711,9 @@ export class SalesService {
       tableId: o.tableId,
       tableSessionId: o.tableSessionId,
       customerName: o.customerName,
+      customerPhone: o.customerPhone,
       note: o.note,
+      expiresAt: o.expiresAt,
       paymentStatus: o.paymentStatus,
       fulfillmentStatus: o.fulfillmentStatus,
       sentToKitchenAt: o.sentToKitchenAt,

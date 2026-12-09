@@ -22,8 +22,8 @@ export function Providers({ children }: { children: ReactNode }) {
   return (
     <QueryClientProvider client={qc}>
       {children}
-      {/* on the POS/KDS the bottom-right corner holds the pay and send buttons: toasts go on top */}
-      <Toaster theme="dark" position={path?.startsWith('/pos') ? 'top-center' : 'bottom-right'} richColors closeButton />
+      {/* on the POS/KDS and guest phones the bottom holds the pay, send and cart buttons: toasts go on top */}
+      <Toaster theme="dark" position={path?.startsWith('/pos') || path?.startsWith('/o/') || path?.startsWith('/t/') ? 'top-center' : 'bottom-right'} richColors closeButton />
     </QueryClientProvider>
   );
 }

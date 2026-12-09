@@ -1,0 +1,15 @@
+/* Printable QR table cards (A4, 2 × 3 per page). Only the print sheet is printed. */
+.qr-print{display:none}
+@media print{
+  @page{size:A4;margin:10mm}
+  body>*:not(.qr-print){display:none!important}
+  .qr-print{display:grid!important;grid-template-columns:1fr 1fr;gap:8mm;color:#202622;background:#fff;font-family:var(--font-sans)}
+  .qr-print .qc{break-inside:avoid;border:1.5px solid #202622;border-radius:4mm;padding:7mm 6mm 6mm;display:grid;justify-items:center;gap:2.5mm;height:85mm;position:relative}
+  .qr-print .qc::before{content:"";position:absolute;left:0;right:0;top:0;height:3mm;background:#943f2d;border-radius:3mm 3mm 0 0}
+  .qr-print .qb{font:800 11pt var(--font-display);letter-spacing:.02em}
+  .qr-print .ql{font:800 22pt/1 var(--font-display);letter-spacing:-.01em}
+  .qr-print .qa{font-size:8pt;color:#5c615a;text-transform:uppercase;letter-spacing:.1em}
+  .qr-print img{width:42mm;height:42mm;image-rendering:pixelated}
+  .qr-print .qt{font:700 10pt var(--font-display)}
+  .qr-print .qs{font-size:7.5pt;color:#5c615a}
+}

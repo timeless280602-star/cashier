@@ -25,6 +25,8 @@ const schema = z.object({
   PUBLIC_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().url().optional()),
   /** Where uploaded menu photos are written (a Docker volume in compose). S3 adapter later. */
   MEDIA_DIR: z.string().default('./var/media'),
+  /** How often unpaid self-orders past their expiry are cancelled; 0 turns the sweeper off (tests). */
+  SELF_ORDER_SWEEP_MS: z.coerce.number().int().min(0).default(30_000),
 }).refine((c) => !(c.PAYMENT_ALLOW_MOCK && c.NODE_ENV === 'production'), {
   message: 'PAYMENT_ALLOW_MOCK is not allowed in production',
   path: ['PAYMENT_ALLOW_MOCK'],

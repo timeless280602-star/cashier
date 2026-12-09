@@ -77,6 +77,12 @@ export const salesSettingsSchema = z
     kitchenTrigger: z.enum(['on_paid', 'on_create']),
     receiptHeader: z.string().trim().max(200).nullable(),
     receiptFooter: z.string().trim().max(200).nullable(),
+    /** guests may order from a QR code and pay at the cashier */
+    selfOrderEnabled: z.boolean(),
+    /** unpaid self-orders are cancelled after this many minutes */
+    selfOrderExpiryMin: z.number().int().min(5).max(240),
+    /** the counter QR (no table) may also take takeaway orders */
+    selfOrderTakeaway: z.boolean(),
   })
   .partial()
   .strict();

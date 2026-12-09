@@ -27,6 +27,8 @@ import { OperationsController } from './modules/operations/operations.controller
 import { SalesController } from './modules/sales/sales.controller';
 import { SalesService } from './modules/sales/sales.service';
 import { WebhooksController } from './modules/sales/webhooks.controller';
+import { SelfOrderController, SelfOrderPublicController } from './modules/selforder/selforder.controller';
+import { SelfOrderService } from './modules/selforder/selforder.service';
 
 @Module({
   imports: [InfraModule],
@@ -43,6 +45,8 @@ import { WebhooksController } from './modules/sales/webhooks.controller';
     CatalogController,
     SalesController,
     WebhooksController,
+    SelfOrderPublicController,
+    SelfOrderController,
     MediaController,
   ],
   providers: [
@@ -56,6 +60,7 @@ import { WebhooksController } from './modules/sales/webhooks.controller';
     FloorService,
     BillsService,
     SalesService,
+    SelfOrderService,
     { provide: APP_GUARD, useExisting: AuthGuard },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
   ],
