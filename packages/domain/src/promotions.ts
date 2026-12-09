@@ -10,8 +10,8 @@ import type { OrderType } from './pricing';
  *     day of week, time window, date range, minimum subtotal, targeted items in the cart).
  *   - A voucher-only promotion applies only with its voucher; an entered voucher always applies when
  *     its conditions hold.
- *   - Stackable promotions combine, in priority order (lower number first). An exclusive promotion
- *     applies alone. The engine takes whichever option gives the guest the larger discount; with a
+ *   - Stackable promotions combine, in priority order (lower number first; on a tie item promotions
+ *     before order promotions). An exclusive promotion applies alone. The engine takes whichever option gives the guest the larger discount; with a
  *     voucher entered, only options containing the voucher count.
  *   - Every discount is taken from what is left of each line after the discounts before it, so a
  *     line (and the order) can never go below Rp0.
@@ -260,7 +260,11 @@ function run(rules: readonly PromoRule[], lines: readonly PromoLineInput[], vouc
   return { applied, lines: per, total: per.reduce((a, b) => a + b, 0) };
 }
 
-const byPriority = (a: PromoRule, b: PromoRule) => a.priority - b.priority || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+/** On equal priority, item promotions come before order promotions (the usual till order), then by id so
+ * every device and the server apply them in the same order. */
+const KIND_ORDER: Record<PromoKind, number> = { buy_x_get_y: 0, item_percent: 1, item_amount: 2, order_percent: 3, order_amount: 4 };
+const byPriority = (a: PromoRule, b: PromoRule) =>
+  a.priority - b.priority || KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 /**
  * Best promotion set for the order. `lines[].base` must already be net of manual item discounts.

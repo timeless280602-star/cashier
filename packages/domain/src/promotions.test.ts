@@ -46,6 +46,20 @@ const ctx = (c: Partial<PromoContext> = {}): PromoContext => ({
 const line = (productId: string, unitPrice: number, qty = 1, categoryId: string | null = 'coffee'): PromoLineInput => ({ productId, categoryId, unitPrice, qty, base: unitPrice * qty });
 
 describe('applyPromotions', () => {
+  it('equal priority: item promotions before order promotions, whatever their ids', () => {
+    // Rp5.000 off the order first would leave 10% of a smaller coffee base; item first gives 4.000 + 5.000
+    const lines = [line('kopi', 20_000, 2), line('croissant', 25_000, 1, 'pastry')];
+    for (const [a, b] of [['a', 'z'], ['z', 'a']] as const) {
+      const r = applyPromotions(
+        [rule({ id: a, kind: 'order_amount', value: 5_000 }), rule({ id: b, kind: 'item_percent', value: 10, categoryIds: ['coffee'] })],
+        ctx(),
+        lines,
+      );
+      expect(r.total).toBe(9_000);
+      expect(r.applied.map((p) => p.promotionId)).toEqual([b, a]);
+    }
+  });
+
   it('percent off a category, capped by maxDiscount', () => {
     const r = applyPromotions([rule({ id: 'p', kind: 'item_percent', value: 50, categoryIds: ['coffee'], maxDiscount: 20_000 })], ctx(), [
       line('latte', 30_000, 2),
