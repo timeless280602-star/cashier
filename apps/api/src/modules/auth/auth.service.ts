@@ -1,3 +1,6 @@
+import type { z } from 'zod';
+import { mediaUrl } from '../../common/media-url';
+import type { preferencesUpdateSchema, TourKey, UserPreferences } from '@tenant-os/contracts';
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { authenticator } from 'otplib';
 import type { Response } from 'express';
@@ -119,6 +122,20 @@ export class AuthService {
     return { ok: true };
   }
 
+  /** Merges appearance and tour progress into the signed-in user's preferences. */
+  async updatePreferences(auth: AuthContext, b: z.infer<typeof preferencesUpdateSchema>) {
+    const u = await this.db.system.user.findUniqueOrThrow({ where: { id: auth.user.id }, select: { preferences: true } });
+    const cur = (u.preferences ?? {}) as UserPreferences;
+    const tours = { ...cur.tours };
+    for (const [k, v] of Object.entries(b.tours ?? {})) {
+      if (v === null) delete tours[k as TourKey];
+      else tours[k as TourKey] = v;
+    }
+    const next: UserPreferences = { appearance: { ...cur.appearance, ...b.appearance }, tours };
+    await this.db.system.user.update({ where: { id: auth.user.id }, data: { preferences: next as object } });
+    return next;
+  }
+
   async logout(auth: AuthContext | undefined, res: Response) {
     if (auth) await this.db.system.session.update({ where: { id: auth.sessionId }, data: { revokedAt: new Date() } });
     this.sessions.clear(res);
@@ -150,6 +167,7 @@ export class AuthService {
         locale: t.locale,
         currency: t.currency,
         brandColor: t.brandColor,
+        logoUrl: mediaUrl(t.logoKey),
         plan: { code: t.plan.code, name: t.plan.name },
         role: { key: auth.tenant.roleKey },
         // Phase 8: the till stamps offline sales with who was signed in
@@ -159,8 +177,9 @@ export class AuthService {
         outlets,
       };
     }
+    const prefs = await this.db.system.user.findUnique({ where: { id: auth.user.id }, select: { preferences: true } });
     return {
-      user: auth.user,
+      user: { ...auth.user, preferences: (prefs?.preferences ?? {}) as UserPreferences },
       mfaPending: auth.mfaPending,
       device: auth.device ?? null,
       tenant,

@@ -3,7 +3,7 @@ import type { PaymentRow } from '@/lib/sales';
 
 /** What a table/counter QR shows the guest (GET /public/so/:token). */
 export interface GuestMenu {
-  business: { name: string; brandColor: string };
+  business: { name: string; brandColor: string; logoUrl?: string | null; coverUrl?: string | null };
   outlet: { name: string; address: string | null };
   table: { label: string } | null;
   orderTypes: ('dine_in' | 'takeaway')[];

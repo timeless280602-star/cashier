@@ -47,6 +47,9 @@ import { useReachable } from '@/lib/offline/net';
 import { useSync } from '@/lib/offline/outbox';
 import { mediaUrl, ORDER_TYPE_LABEL, pctLabel, rp, type MenuProduct, type OrderDetail, type PosMenu } from '@/lib/sales';
 import { discountLabel, edited, emptyCart, lineFor, lineGross, loadStash, offlineIssue, priceCart, sameLine, saveStash, type Cart, type CartLine } from './cart';
+import { posTourSteps, Tour, useTour } from '@/components/tour';
+import { useLook } from '@/lib/appearance';
+import type { Me } from '@/lib/api';
 import { PosContext, usePos, type Approver, type DeviceInfo, type Modal, type PosX } from './context';
 import { Dialogs, DiscountEditor } from './dialogs';
 import { FloorPane, TableInspector } from './floor';
@@ -356,6 +359,7 @@ function Station({ menu, dev, operator, onLock, refreshMenu }: { menu: PosMenu; 
           )}
         </div>
         <Dialogs />
+        <PosLook dev={dev} operator={operator} online={online} />
       </div>
     </PosContext.Provider>
   );
@@ -376,10 +380,15 @@ function AppRail({ onLock }: { onLock: () => void }) {
   const needsNet = off ? { disabled: true, title: 'Butuh koneksi ke server' } : {};
   return (
     <nav className="apprail" aria-label="Navigasi kasir">
-      <div className="lg" title="TENANT OS">TO</div>
+      {x.dev.tenant.logoUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img className="lg" src={x.dev.tenant.logoUrl} alt={x.dev.tenant.name} style={{ background: '#fff', objectFit: 'contain', padding: 3 }} />
+      ) : (
+        <div className="lg" title="TENANT OS">TO</div>
+      )}
       <button className="nav" aria-current={x.view === 'menu' ? 'page' : undefined} onClick={() => x.setView('menu')}><Monitor size={20} {...IC} />Kasir</button>
       <button className="nav" aria-current={x.view === 'floor' ? 'page' : undefined} onClick={() => x.setView('floor')} {...needsNet}><Armchair size={20} {...IC} />Meja</button>
-      <button className="nav" onClick={() => x.setModal({ k: 'orders' })} {...needsNet}>
+      <button className="nav" onClick={() => x.setModal({ k: 'orders' })} {...needsNet} data-tour="pos-nav-orders">
         <ClipboardList size={20} {...IC} />Pesanan{open.data?.total ? <b className="num">{open.data.total}</b> : null}
       </button>
       {(x.menu.settings.selfOrderEnabled || !!queue.data?.items.length) && (
@@ -401,8 +410,8 @@ function AppRail({ onLock }: { onLock: () => void }) {
       {x.operator.permissions.includes('pos.drawer') && (
         <button className="nav" onClick={() => x.setModal({ k: 'drawer' })} {...needsNet} data-testid="drawer-nav" data-tour="pos-drawer"><Wallet size={20} {...IC} />Laci</button>
       )}
-      <button className="nav" onClick={() => x.setModal({ k: 'hardware' })} data-testid="hw-nav" data-tour="pos-printer"><Printer size={20} {...IC} />Printer</button>
-      <button className="nav" onClick={onLock} aria-label="Kunci layar"><Lock size={20} {...IC} />Kunci</button>
+      <button className="nav" onClick={() => x.setModal({ k: 'hardware' })} data-testid="hw-nav" data-tour="pos-printer"><Printer size={20} {...IC} />Pengaturan</button>
+      <button className="nav" onClick={onLock} aria-label="Kunci layar" data-tour="pos-lock"><Lock size={20} {...IC} />Kunci</button>
       <div className="op" title={x.operator.name}>{initials}</div>
     </nav>
   );
@@ -439,7 +448,7 @@ function MenuPane() {
   const count = (id: string) => (id === 'all' ? x.menu.products.length : x.menu.products.filter((p) => p.categoryId === id).length);
   const rates = [s.serviceEnabled && s.serviceRateBp ? `Service ${pctLabel(s.serviceRateBp)}% (${s.serviceOrderTypes.map((t) => ORDER_TYPE_LABEL[t]).join(', ')})` : null, s.taxEnabled ? `${s.taxName} ${pctLabel(s.taxRateBp)}%` : null].filter(Boolean).join(' · ');
   return (
-    <main>
+    <main data-tour="pos-menu">
       <div className="astrip">
         <h1 className="h">Kasir</h1>
         <div className="meta">
@@ -581,7 +590,7 @@ function OrderRail() {
   const c = x.cart;
   const count = c.lines.reduce((a, l) => a + l.qty, 0);
   return (
-    <aside className={`rail${x.sheet ? ' open' : ''}`} aria-label="Pesanan aktif">
+    <aside className={`rail${x.sheet ? ' open' : ''}`} aria-label="Pesanan aktif" data-tour="pos-cart">
       <div className="rhead">
         <div className="rtitle">
           <span className="no">{c.orderId ? 'Pesanan tersimpan' : 'Pesanan baru'}</span>
@@ -648,7 +657,7 @@ function OrderRail() {
         ) : (
           <div className="acts">
             <button className="btn" disabled={!c.lines.length} onClick={x.hold}><Pause size={16} {...IC} />Tahan</button>
-            <button className="btn pri" disabled={!c.lines.length || !x.priced.ok || !!x.priced.voucherIssue || (!x.online && !!offlineIssue(c, x.menu, x.operator.permissions))} onClick={() => x.setModal({ k: 'pay', target: 'cart' })}>
+            <button className="btn pri" data-tour="pos-pay" disabled={!c.lines.length || !x.priced.ok || !!x.priced.voucherIssue || (!x.online && !!offlineIssue(c, x.menu, x.operator.permissions))} onClick={() => x.setModal({ k: 'pay', target: 'cart' })}>
               Bayar {x.priced.ok && count ? rp(x.priced.r.total) : ''}
             </button>
           </div>
@@ -790,4 +799,13 @@ function SendRound({ disabled }: { disabled: boolean }) {
       <Send size={16} {...IC} />{x.menu.settings.kitchenTrigger === 'on_paid' ? 'Simpan ke meja' : 'Kirim ke dapur'}
     </button>
   );
+}
+
+/** The signed-in operator's own look on the shared till (or the business colour), and their first-time tour. */
+function PosLook({ dev, operator, online }: { dev: DeviceInfo; operator: Operator; online: boolean }) {
+  const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me'), enabled: false, networkMode: 'always' });
+  const mine = me.data?.tenant?.membershipId === operator.membershipId ? me.data : undefined;
+  useLook(mine?.user.preferences?.appearance, dev.tenant.brandColor, true);
+  const tour = useTour('pos', mine, online);
+  return tour.open ? <Tour steps={posTourSteps(operator.name)} onFinish={tour.finish} /> : null;
 }

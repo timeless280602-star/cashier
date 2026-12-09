@@ -1,10 +1,12 @@
 'use client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CASH_MOVEMENT_LABEL } from '@tenant-os/contracts';
-import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, Banknote, Calculator, Inbox, Lock, Printer, Receipt, Unplug, Usb } from 'lucide-react';
+import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, Banknote, Calculator, GraduationCap, Inbox, Lock, Palette, Printer, Receipt, Unplug, Usb } from 'lucide-react';
+import { AppearancePanel } from '@/components/appearance-panel';
+import { replayTour } from '@/components/tour';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { api, ApiError } from '@/lib/api';
+import { api, ApiError, type Me } from '@/lib/api';
 import { useSync } from '@/lib/offline/outbox';
 import { connect, connectedLabel, disconnect, kickDrawer, printLines, saveHw, supports, testLines, TRANSPORT_LABEL, useHw, type Transport } from '@/lib/printer';
 import { newKey, rp } from '@/lib/sales';
@@ -41,6 +43,37 @@ export async function withApproval<T>(x: PosX, why: string, run: (a?: Approver) 
 // ------------------------------------------------------------ printer settings
 export function HardwareModal() {
   const x = usePos();
+  const [tab, setTab] = useState<'printer' | 'look'>('printer');
+  const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me'), enabled: false, networkMode: 'always' });
+  const mine = me.data?.tenant?.membershipId === x.operator.membershipId ? me.data : undefined;
+  if (tab === 'look')
+    return (
+      <Modal title="Pengaturan kasir" onClose={() => x.setModal(null)}>
+        <div className="hw">
+          <Tabs tab={tab} setTab={setTab} />
+          {mine && x.online ? (
+            <AppearancePanel initial={mine.user.preferences?.appearance} brand={x.dev.tenant.brandColor} logoUrl={x.dev.tenant.logoUrl} onDone={() => x.setModal(null)} />
+          ) : (
+            <p className="muted hw-p">Tampilan pribadi bisa diubah saat kasir online.</p>
+          )}
+          <button className="btn" onClick={() => { x.setModal(null); replayTour('pos'); }} data-testid="pos-tour-replay"><GraduationCap size={16} {...IC} />Ulangi tutorial kasir</button>
+        </div>
+      </Modal>
+    );
+  return <PrinterSettings tab={tab} setTab={setTab} />;
+}
+
+function Tabs({ tab, setTab }: { tab: 'printer' | 'look'; setTab: (t: 'printer' | 'look') => void }) {
+  return (
+    <div className="seg" role="tablist" aria-label="Pengaturan">
+      <button role="tab" aria-selected={tab === 'printer'} aria-pressed={tab === 'printer'} onClick={() => setTab('printer')}><Printer size={15} {...IC} />Printer & laci</button>
+      <button role="tab" aria-selected={tab === 'look'} aria-pressed={tab === 'look'} onClick={() => setTab('look')} data-testid="pos-look-tab"><Palette size={15} {...IC} />Tampilan & tutorial</button>
+    </div>
+  );
+}
+
+function PrinterSettings({ tab, setTab }: { tab: 'printer' | 'look'; setTab: (t: 'printer' | 'look') => void }) {
+  const x = usePos();
   const hw = useHw();
   const [busy, setBusy] = useState('');
   const [, tick] = useState(0);
@@ -59,7 +92,7 @@ export function HardwareModal() {
   const transports: Transport[] = ['browser', 'usb', 'serial', 'bluetooth'];
   return (
     <Modal
-      title="Printer & laci kas"
+      title="Pengaturan kasir"
       onClose={() => x.setModal(null)}
       foot={
         <>
@@ -72,6 +105,7 @@ export function HardwareModal() {
       }
     >
       <div className="hw">
+        <Tabs tab={tab} setTab={setTab} />
         <fieldset>
           <legend>Jalur printer</legend>
           <div className="hw-tr" role="radiogroup">

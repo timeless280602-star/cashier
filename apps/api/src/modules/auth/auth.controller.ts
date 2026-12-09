@@ -1,8 +1,9 @@
-import { Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Req, Res } from '@nestjs/common';
+import { Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Req, Res } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import {
+  preferencesUpdateSchema,
   loginSchema,
   memberPinSchema,
   mfaCodeSchema,
@@ -60,6 +61,13 @@ export class AuthController {
   }
 
   @AllowMfaPending()
+  /** Personal appearance (accent colour, font size, light/dark) and onboarding tours. */
+  @Patch('me/preferences')
+  @ApiZodBody(preferencesUpdateSchema)
+  preferences(@Auth() auth: AuthContext, @ZBody(preferencesUpdateSchema) b: z.infer<typeof preferencesUpdateSchema>) {
+    return this.auth.updatePreferences(auth, b);
+  }
+
   @Get('me')
   me(@Auth() auth: AuthContext) {
     if (auth.mfaPending) return { user: { email: auth.user.email, name: auth.user.name }, mfaPending: true };

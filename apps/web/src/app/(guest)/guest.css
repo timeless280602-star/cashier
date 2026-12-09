@@ -219,3 +219,5 @@
 .gst .rstars .on{color:var(--copper)}
 .gst .rstars button{width:36px;height:40px;display:grid;place-items:center;color:var(--edge)}
 .gst .rstars button.on{color:var(--copper)}
+
+.gst .cover{display:block;width:100%;aspect-ratio:5/2;max-height:220px;object-fit:cover;border-radius:0 0 12px 12px}

@@ -7,7 +7,7 @@ import type { Cart, CartLine, PricedCart } from './cart';
 export interface DeviceInfo {
   device: { id: string; name: string; type: 'pos' | 'kds'; stationId?: string | null };
   outlet: { id: string; name: string; code: string };
-  tenant: { name: string; brandColor: string };
+  tenant: { name: string; brandColor: string; logoUrl?: string | null };
   staff: { membershipId: string; name: string; roleName: string }[];
 }
 

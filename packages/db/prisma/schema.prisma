@@ -71,6 +71,8 @@ model User {
   isPlatformAdmin Boolean      @default(false) @map("is_platform_admin")
   mfaSecretEnc    String?      @map("mfa_secret_enc") // AES-256-GCM, key from MFA_ENCRYPTION_KEY
   mfaEnabled      Boolean      @default(false) @map("mfa_enabled")
+  /// appearance (accent, font scale, mode) and onboarding progress; see contracts userPreferencesSchema
+  preferences     Json         @default("{}")
   createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
   memberships     Membership[]
@@ -111,6 +113,8 @@ model Tenant {
   locale         String          @default("id-ID")
   currency       String          @default("IDR")
   brandColor     String          @default("#943F2D") @map("brand_color")
+  logoKey        String?         @map("logo_key")
+  coverKey       String?         @map("cover_key")
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
   plan           Plan            @relation(fields: [planId], references: [id])

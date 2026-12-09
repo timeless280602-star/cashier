@@ -128,9 +128,18 @@ export function GuestMenuPage({ token }: { token: string }) {
 
   return (
     <div className="wrap">
+      {m.business.coverUrl && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img className="cover" src={m.business.coverUrl} alt="" />
+      )}
       <header className="mast">
         <div className="row1">
-          <span className="mono" style={{ background: m.business.brandColor }} aria-hidden>{initials(m.business.name)}</span>
+          {m.business.logoUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img className="mono" src={m.business.logoUrl} alt="" style={{ background: '#fff', objectFit: 'contain', padding: 2 }} />
+          ) : (
+            <span className="mono" style={{ background: m.business.brandColor }} aria-hidden>{initials(m.business.name)}</span>
+          )}
           <h1>{m.business.name}</h1>
         </div>
         <div className="row2">

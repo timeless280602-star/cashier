@@ -1,7 +1,11 @@
 'use client';
 import * as DM from '@radix-ui/react-dropdown-menu';
 import { useQueryClient } from '@tanstack/react-query';
-import { ChevronsLeft, ChevronsRight, LogOut, Menu, Moon, Search, Sun, X } from 'lucide-react';
+import { ChevronsLeft, ChevronsRight, GraduationCap, LogOut, Menu, Palette, Search, X } from 'lucide-react';
+import { AppearancePanel } from '@/components/appearance-panel';
+import { appTourSteps, replayTour, Tour, useTour } from '@/components/tour';
+import { Dialog } from '@/components/ui/dialog';
+import { useLook } from '@/lib/appearance';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -42,6 +46,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useStoredBool('tos-sidebar-collapsed', false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [lookOpen, setLookOpen] = useState(false);
+  useLook(me.data?.user.preferences?.appearance, me.data?.tenant?.brandColor, !!me.data && !lookOpen);
+  const tour = useTour('app', me.data, !!me.data?.tenant && !me.data.device);
 
   useEffect(() => {
     if (me.error instanceof ApiError && me.error.status === 401) {
@@ -86,9 +93,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   const sidebar = (mobile: boolean) => (
     <nav aria-label="Navigasi utama" className="flex h-full flex-col gap-1 p-3">
       <div className={cn('mb-4 flex items-center gap-3 px-2', collapsed && !mobile && 'justify-center px-0')}>
-        <div className="grid h-9 w-9 shrink-0 place-items-center rounded-md font-[family-name:var(--font-display)] text-sm font-extrabold text-white" style={{ background: me.data?.tenant?.brandColor ?? 'var(--copper)' }}>
-          {(me.data?.tenant?.name ?? 'TO').slice(0, 2).toUpperCase()}
-        </div>
+        {me.data?.tenant?.logoUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={me.data.tenant.logoUrl} alt="" className="h-9 w-9 shrink-0 rounded-md bg-white object-contain p-0.5" />
+        ) : (
+          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-md font-[family-name:var(--font-display)] text-sm font-extrabold text-white" style={{ background: me.data?.tenant?.brandColor ?? 'var(--copper)' }}>
+            {(me.data?.tenant?.name ?? 'TO').slice(0, 2).toUpperCase()}
+          </div>
+        )}
         {(!collapsed || mobile) && (
           <div className="min-w-0">
             <p className="truncate text-sm font-bold text-shell-text">{me.data?.tenant?.name ?? 'TENANT OS'}</p>
@@ -106,6 +118,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           {heading && (!collapsed || mobile) && <p className={cn('px-3 pb-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-shell-muted', i > 0 && 'pt-4')}>{heading}</p>}
           <Link
             href={n.href}
+            data-tour={mobile ? undefined : `nav-${n.href}`}
             title={collapsed && !mobile ? n.label : undefined}
             aria-current={active ? 'page' : undefined}
             className={cn(
@@ -179,6 +192,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </nav>
           <button
             onClick={() => setPaletteOpen(true)}
+            data-tour="search"
             className="ml-auto hidden h-9 w-64 items-center justify-between rounded-md border border-edge bg-raised px-3 text-sm text-muted hover:text-text sm:flex"
           >
             <span className="flex items-center gap-2">
@@ -186,9 +200,11 @@ export function AppShell({ children }: { children: ReactNode }) {
             </span>
             <kbd className="rounded border border-border px-1.5 text-xs">⌘K</kbd>
           </button>
-          <ThemeToggle />
+          <button onClick={() => setLookOpen(true)} className="grid h-9 w-9 place-items-center rounded-md text-muted hover:bg-surface-2 hover:text-text" aria-label="Tampilan" title="Tampilan: warna, ukuran tulisan, mode gelap" data-testid="look-open">
+            <Palette className="h-[18px] w-[18px]" />
+          </button>
           <DM.Root>
-            <DM.Trigger className="ml-1 grid h-9 w-9 place-items-center rounded-full bg-shell text-sm font-bold text-shell-text sm:ml-0" aria-label="Menu akun">
+            <DM.Trigger data-tour="account" className="ml-1 grid h-9 w-9 place-items-center rounded-full bg-shell text-sm font-bold text-shell-text sm:ml-0" aria-label="Menu akun">
               {me.data.user.name.slice(0, 1).toUpperCase()}
             </DM.Trigger>
             <DM.Portal>
@@ -215,6 +231,12 @@ export function AppShell({ children }: { children: ReactNode }) {
                   </>
                 )}
                 <DM.Separator className="my-1 h-px bg-border" />
+                <DM.Item onSelect={() => setLookOpen(true)} className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-surface-2">
+                  <Palette className="h-4 w-4" /> Tampilan
+                </DM.Item>
+                <DM.Item onSelect={() => replayTour('app')} className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-surface-2" data-testid="tour-replay">
+                  <GraduationCap className="h-4 w-4" /> Ulangi tutorial
+                </DM.Item>
                 <DM.Item onSelect={() => router.push('/app/security')} className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-surface-2">
                   Keamanan akun
                 </DM.Item>
@@ -230,6 +252,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         </main>
       </div>
       {paletteOpen && <CommandPalette items={nav} onClose={() => setPaletteOpen(false)} />}
+      <Dialog open={lookOpen} onOpenChange={setLookOpen} title="Tampilan" description="Hanya untuk akun Anda, berlaku di semua perangkat. Perubahan langsung terlihat.">
+        {lookOpen && <AppearancePanel initial={me.data.user.preferences?.appearance} brand={me.data.tenant?.brandColor ?? null} logoUrl={me.data.tenant?.logoUrl} onDone={() => setLookOpen(false)} />}
+      </Dialog>
+      {tour.open && <Tour steps={appTourSteps(me.data.user.name)} onFinish={tour.finish} />}
     </div>
   );
 }
@@ -244,24 +270,6 @@ function NoTenant({ me }: { me: Me }) {
           : 'Akun Anda belum tergabung ke bisnis mana pun. Minta owner mengirim undangan.'}
       </p>
     </div>
-  );
-}
-
-function ThemeToggle() {
-  const [light, setLight] = useState(true);
-  useEffect(() => setLight(!document.documentElement.classList.contains('dark')), []);
-  const toggle = () => {
-    const next = !light;
-    document.documentElement.classList.toggle('dark', !next);
-    try {
-      localStorage.setItem('tos-theme', next ? 'light' : 'dark');
-    } catch {}
-    setLight(next);
-  };
-  return (
-    <button onClick={toggle} className="grid h-9 w-9 place-items-center rounded-md text-muted hover:bg-surface-2 hover:text-text" aria-label={light ? 'Mode gelap' : 'Mode terang'}>
-      {light ? <Moon className="h-[18px] w-[18px]" /> : <Sun className="h-[18px] w-[18px]" />}
-    </button>
   );
 }
 

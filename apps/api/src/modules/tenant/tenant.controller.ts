@@ -1,3 +1,4 @@
+import { mediaUrl } from '../../common/media-url';
 import { Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Req } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
@@ -47,6 +48,8 @@ export class TenantController {
         locale: t.locale,
         currency: t.currency,
         brandColor: t.brandColor,
+        logoUrl: mediaUrl(t.logoKey),
+        coverUrl: mediaUrl(t.coverKey),
         plan: { code: t.plan.code, name: t.plan.name, maxOutlets: t.plan.maxOutlets, maxMembers: t.plan.maxMembers, maxDevices: t.plan.maxDevices },
         usage: { outlets, members, devices },
       };

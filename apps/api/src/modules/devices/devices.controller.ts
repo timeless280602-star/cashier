@@ -1,3 +1,4 @@
+import { mediaUrl } from '../../common/media-url';
 import { Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Req, Res } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
@@ -130,7 +131,7 @@ export class DevicesController {
     return {
       device: { id: d.id, name: d.name, type: d.type, stationId: d.stationId },
       outlet: { id: d.outlet.id, name: d.outlet.name, code: d.outlet.code },
-      tenant: { name: d.tenant.name, brandColor: d.tenant.brandColor },
+      tenant: { name: d.tenant.name, brandColor: d.tenant.brandColor, logoUrl: mediaUrl(d.tenant.logoKey, true) },
       staff: staff.map((s) => ({ membershipId: s.id, name: s.user.name, roleName: s.role.name })),
     };
   }
@@ -184,7 +185,7 @@ export async function deviceFromRequest(db: DbService, req: Request) {
   if (typeof token !== 'string' || token.length < 20) throw unauthorized('Perangkat belum diaktifkan');
   const d = await db.system.device.findUnique({
     where: { tokenHash: sha256(token) },
-    include: { outlet: true, tenant: { select: { name: true, brandColor: true, status: true } } },
+    include: { outlet: true, tenant: { select: { name: true, brandColor: true, status: true, logoKey: true } } },
   });
   if (!d || d.status !== 'active' || d.outlet.status !== 'active' || d.tenant.status !== 'active')
     throw unauthorized('Perangkat tidak aktif. Aktifkan ulang dengan kode baru.');

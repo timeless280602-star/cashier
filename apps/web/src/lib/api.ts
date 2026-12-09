@@ -82,7 +82,7 @@ export function qs(params: Record<string, string | number | undefined | null>) {
 
 // ---------------------------------------------------------------- types returned by the API
 export interface Me {
-  user: { id: string; email: string; name: string; isPlatformAdmin: boolean; mfaEnabled: boolean };
+  user: { id: string; email: string; name: string; isPlatformAdmin: boolean; mfaEnabled: boolean; preferences?: import('@tenant-os/contracts').UserPreferences };
   mfaPending?: boolean;
   device: { id: string; outletId: string } | null;
   tenant: null | {
@@ -92,6 +92,7 @@ export interface Me {
     timezone: string;
     locale: string;
     brandColor: string;
+    logoUrl?: string | null;
     plan: { code: string; name: string };
     role: { key: string };
     /** Phase 8: stamped on offline sales */

@@ -1,3 +1,4 @@
+import { LOOK_BOOT_SCRIPT } from '@/lib/look-boot';
 import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
 import { Providers } from '@/components/providers';
@@ -12,7 +13,7 @@ export const metadata: Metadata = { title: { default: 'TENANT OS', template: '%s
 export const viewport: Viewport = { themeColor: '#202622', width: 'device-width', initialScale: 1 };
 
 // Applies the saved theme before paint so there is no flash of the wrong mode. Light is the default.
-const themeScript = `try{if(localStorage.getItem('tos-theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}`;
+const themeScript = LOOK_BOOT_SCRIPT;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

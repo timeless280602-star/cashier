@@ -1,3 +1,4 @@
+import { mediaUrl } from '../../common/media-url';
 import { randomBytes } from 'node:crypto';
 import { Inject, Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import type { SelfOrderCreateInput } from '@tenant-os/contracts';
@@ -98,7 +99,7 @@ export class SelfOrderService implements OnApplicationBootstrap, OnApplicationSh
   private async context(tx: Tx, p: { outletId: string; tableId: string | null; tenantId: string }) {
     const [outlet, tenant, table, settings] = await Promise.all([
       tx.outlet.findUnique({ where: { id: p.outletId }, select: { id: true, name: true, address: true, status: true, timezone: true } }),
-      tx.tenant.findUnique({ where: { id: p.tenantId }, select: { name: true, brandColor: true, status: true } }),
+      tx.tenant.findUnique({ where: { id: p.tenantId }, select: { name: true, brandColor: true, status: true, logoKey: true, coverKey: true } }),
       p.tableId ? tx.diningTable.findUnique({ where: { id: p.tableId }, select: { id: true, label: true, status: true } }) : null,
       this.menu.settings(tx, p.outletId),
     ]);
@@ -129,7 +130,7 @@ export class SelfOrderService implements OnApplicationBootstrap, OnApplicationSh
       ]);
       const s = c.settings;
       return {
-        business: { name: c.tenant.name, brandColor: c.tenant.brandColor },
+        business: { name: c.tenant.name, brandColor: c.tenant.brandColor, logoUrl: mediaUrl(c.tenant.logoKey, true), coverUrl: mediaUrl(c.tenant.coverKey) },
         outlet: { name: c.outlet.name, address: c.outlet.address },
         table: c.table ? { label: c.table.label } : null,
         orderTypes: c.orderTypes,
