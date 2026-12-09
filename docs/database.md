@@ -155,6 +155,9 @@ packages/db/prisma/migrations/
   20261212000000_customers/        Phase 6 customers: 14 tables, order promo columns, redefined money CHECKs, voucher quota CHECK,
                                    points ledger triggers (balance, append-only, ledger-only), once-only partial indexes,
                                    RLS, grants, five customer/loyalty/promotion/review permissions
+  20261213000000_insight_permissions/ Phase 7 insight: insight.read + data.export for existing system roles,
+                                   orders_insight_idx (tenant, business_date, outlet; paid orders only),
+                                   refunds_tenant_created_idx
 ```
 
 Apply with `pnpm db:migrate` (`prisma migrate deploy`, uses `DATABASE_OWNER_URL`).

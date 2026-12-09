@@ -42,6 +42,8 @@ export const PERMISSIONS = {
   'loyalty.manage': 'Atur program poin, tier, hadiah, dan referral',
   'promotions.manage': 'Kelola promo dan voucher',
   'reviews.moderate': 'Sembunyikan atau tampilkan ulasan',
+  'insight.read': 'Lihat dashboard dan analitik penjualan, menu, pelanggan, dan prakiraan',
+  'data.export': 'Ekspor laporan ke CSV, Excel, dan PDF',
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -94,6 +96,8 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
       'customers.read',
       'customers.manage',
       'reviews.moderate',
+      'insight.read',
+      'data.export',
     ],
     allOutletsByDefault: false,
   },
@@ -118,13 +122,13 @@ export const ROLE_TEMPLATES: RoleTemplate[] = [
   {
     key: 'finance_staff',
     name: 'Finance Staff',
-    permissions: ['sales.read', 'inventory.read', 'purchasing.read', 'finance.read', 'finance.expense', 'finance.manage'],
+    permissions: ['sales.read', 'inventory.read', 'purchasing.read', 'finance.read', 'finance.expense', 'finance.manage', 'insight.read', 'data.export'],
     allOutletsByDefault: true,
   },
   {
     key: 'auditor',
     name: 'Auditor',
-    permissions: ['member.read', 'audit.read', 'sales.read', 'inventory.read', 'purchasing.read', 'finance.read', 'customers.read'],
+    permissions: ['member.read', 'audit.read', 'sales.read', 'inventory.read', 'purchasing.read', 'finance.read', 'customers.read', 'insight.read', 'data.export'],
     allOutletsByDefault: true,
   },
 ];

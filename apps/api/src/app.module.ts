@@ -46,6 +46,8 @@ import { CustomersService } from './modules/customers/customers.service';
 import { LoyaltyService } from './modules/customers/loyalty.service';
 import { PromotionService } from './modules/customers/promotions.service';
 import { ReviewsService } from './modules/customers/reviews.service';
+import { InsightController } from './modules/insight/insight.controller';
+import { InsightService } from './modules/insight/insight.service';
 
 @Module({
   imports: [InfraModule],
@@ -72,6 +74,7 @@ import { ReviewsService } from './modules/customers/reviews.service';
     CustomersController,
     PromotionsController,
     ReviewsController,
+    InsightController,
   ],
   providers: [
     AuthService,
@@ -99,6 +102,7 @@ import { ReviewsService } from './modules/customers/reviews.service';
     PromotionService,
     LoyaltyService,
     ReviewsService,
+    InsightService,
     CustomersService,
     { provide: APP_GUARD, useExisting: AuthGuard },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
