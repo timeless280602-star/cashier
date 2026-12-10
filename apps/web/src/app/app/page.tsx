@@ -1,10 +1,10 @@
 'use client';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2, Circle } from 'lucide-react';
+import { CheckCircle2, ChevronRight, Circle } from 'lucide-react';
 import { api, type Device, type Member } from '@/lib/api';
 import { can, useMe } from '@/lib/hooks';
-import { Card, ErrorState, PageHeader, Skeleton } from '@/components/ui/misc';
+import { ErrorState, PageHeader, Skeleton } from '@/components/ui/misc';
 
 interface TenantProfile {
   name: string;
@@ -29,47 +29,83 @@ export default function Overview() {
   ].filter((s) => s.show);
   const done = steps.filter((s) => s.done).length;
 
+  const usage: [string, number | undefined, number | undefined][] = [
+    ['Outlet aktif', u?.outlets, t.data?.plan.maxOutlets],
+    ['Staf aktif', u?.members, t.data?.plan.maxMembers],
+    ['Perangkat', u?.devices, t.data?.plan.maxDevices],
+  ];
+
   return (
     <>
-      <PageHeader title={`Halo, ${me.data?.user.name.split(' ')[0] ?? ''}`} description="Status penyiapan bisnis Anda. Penjualan dan laporan hadir mulai Phase 2." />
-      <div className="grid gap-4 md:grid-cols-3">
-        {[
-          ['Outlet aktif', u?.outlets, t.data?.plan.maxOutlets],
-          ['Staf aktif', u?.members, t.data?.plan.maxMembers],
-          ['Perangkat', u?.devices, t.data?.plan.maxDevices],
-        ].map(([label, value, max]) => (
-          <Card key={label as string} className="p-5">
-            <p className="text-sm text-muted">{label}</p>
-            {t.isLoading ? (
-              <Skeleton className="mt-2 h-8 w-20" />
-            ) : (
-              <p className="mt-1 text-3xl font-bold tracking-tight">
-                {value as number}
-                <span className="ml-1 text-base font-medium text-muted">/ {max as number}</span>
-              </p>
-            )}
-            <p className="mt-1 text-xs text-muted">Batas paket {t.data?.plan.name ?? ''}</p>
-          </Card>
-        ))}
+      <PageHeader
+        title="Ringkasan"
+        description={`Masuk sebagai ${me.data?.user.name ?? ''}. Status penyiapan bisnis Anda; penjualan dan laporan hadir mulai Phase 2.`}
+      />
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <section aria-labelledby="setup-h" className="rounded-lg border border-border bg-surface">
+          <div className="flex items-baseline justify-between gap-4 border-b border-border px-5 py-4">
+            <h2 id="setup-h" className="text-lg font-bold">
+              Langkah penyiapan
+            </h2>
+            <span className="num text-sm text-muted">
+              {done} dari {steps.length} selesai
+            </span>
+          </div>
+          <div className="flex gap-1 px-5 pt-4" aria-hidden>
+            {steps.map((s) => (
+              <span key={s.label} className={s.done ? 'h-1.5 flex-1 rounded-[1px] bg-copper' : 'h-1.5 flex-1 rounded-[1px] bg-surface-2'} />
+            ))}
+          </div>
+          <ol className="px-2 py-2">
+            {steps.map((s, i) => (
+              <li key={s.label} className="border-b border-border last:border-0">
+                <Link href={s.href} className="grid min-h-14 grid-cols-[28px_minmax(0,1fr)_auto_20px] items-center gap-3 rounded-md px-3 text-sm hover:bg-raised">
+                  <span className="num font-[family-name:var(--font-display)] font-bold text-muted">{i + 1}</span>
+                  <span className={s.done ? 'text-muted' : 'font-semibold'}>{s.label}</span>
+                  {s.done ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-success-text">
+                      <CheckCircle2 className="h-4 w-4" aria-hidden /> Selesai
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted">
+                      <Circle className="h-4 w-4" aria-hidden /> Belum
+                    </span>
+                  )}
+                  <ChevronRight className="h-4 w-4 text-muted" aria-hidden />
+                </Link>
+              </li>
+            ))}
+          </ol>
+        </section>
+        <section aria-labelledby="plan-h" className="self-start rounded-lg border border-border bg-surface">
+          <div className="border-b border-border px-5 py-4">
+            <h2 id="plan-h" className="text-lg font-bold">
+              Kapasitas paket
+            </h2>
+            <p className="text-sm text-muted">Paket {t.data?.plan.name ?? '…'}</p>
+          </div>
+          <dl className="px-5 py-2">
+            {usage.map(([label, value, max]) => (
+              <div key={label} className="border-b border-border py-3 last:border-0">
+                <div className="flex items-baseline justify-between gap-3">
+                  <dt className="text-sm text-muted">{label}</dt>
+                  {t.isLoading ? (
+                    <Skeleton className="h-6 w-14" />
+                  ) : (
+                    <dd className="num font-[family-name:var(--font-display)] text-xl font-bold">
+                      {value}
+                      <span className="text-sm font-medium text-muted"> / {max}</span>
+                    </dd>
+                  )}
+                </div>
+                <div className="mt-2 h-1.5 rounded-[1px] bg-surface-2" aria-hidden>
+                  <div className="h-full rounded-[1px] bg-shell" style={{ width: `${max ? Math.min(100, ((value ?? 0) / max) * 100) : 0}%` }} />
+                </div>
+              </div>
+            ))}
+          </dl>
+        </section>
       </div>
-      <Card className="mt-6 p-5">
-        <div className="mb-4 flex items-baseline justify-between">
-          <h2 className="text-lg font-bold">Langkah penyiapan</h2>
-          <span className="text-sm text-muted">
-            {done} dari {steps.length} selesai
-          </span>
-        </div>
-        <ul className="divide-y divide-border">
-          {steps.map((s) => (
-            <li key={s.label}>
-              <Link href={s.href} className="flex min-h-12 items-center gap-3 py-2 text-sm hover:text-text">
-                {s.done ? <CheckCircle2 className="h-5 w-5 text-success" /> : <Circle className="h-5 w-5 text-muted" />}
-                <span className={s.done ? 'text-muted line-through' : 'font-medium'}>{s.label}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </Card>
     </>
   );
 }

@@ -65,7 +65,7 @@ export default function DevicesPage() {
         </div>
       </Dialog>
       <Dialog open={!!code} onOpenChange={(o) => !o && setCode(null)} title={`Kode aktivasi ${code?.name ?? ''}`} description="Buka /pos di perangkat tersebut dan masukkan kode ini. Kode hanya ditampilkan sekali dan berlaku 24 jam.">
-        <p className="rounded-xl border border-border bg-bg py-6 text-center font-mono text-4xl font-bold tracking-[0.3em]">{code?.code}</p>
+        <p className="rounded-md border border-border bg-bg py-6 text-center font-mono text-4xl font-bold tracking-[0.3em]">{code?.code}</p>
       </Dialog>
       <ConfirmDialog open={!!revoke} onOpenChange={(o) => !o && setRevoke(null)} title={`Cabut ${revoke?.name}?`} body="Semua sesi di perangkat ini langsung berakhir. Perangkat harus didaftarkan ulang untuk dipakai lagi." confirmLabel="Cabut perangkat" danger loading={rev.isPending} onConfirm={() => revoke && rev.mutate(revoke.id)} />
     </>

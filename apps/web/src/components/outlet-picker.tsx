@@ -22,7 +22,7 @@ export function OutletPicker({ me, allOutlets, outletIds, onChange, error }: {
       {!allOutlets && (
         <div className="grid gap-1 sm:grid-cols-2">
           {outlets.map((o) => (
-            <label key={o.id} className="flex min-h-10 items-center gap-3 rounded-lg border border-border px-3 text-sm">
+            <label key={o.id} className="flex min-h-10 items-center gap-3 rounded-md border border-border px-3 text-sm">
               <input
                 type="checkbox"
                 className="h-4 w-4 accent-[var(--primary)]"
@@ -34,7 +34,7 @@ export function OutletPicker({ me, allOutlets, outletIds, onChange, error }: {
           ))}
         </div>
       )}
-      {error && <p className="text-sm text-primary-text" role="alert">{error}</p>}
+      {error && <p className="text-sm text-danger-text" role="alert">{error}</p>}
     </fieldset>
   );
 }

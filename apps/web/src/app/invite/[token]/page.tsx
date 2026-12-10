@@ -71,7 +71,7 @@ export default function InvitePage() {
               ) : (
                 <div className="space-y-3 text-sm">
                   <p className="text-muted">Email ini sudah punya akun. Masuk dulu sebagai {pv.data.email}, lalu buka tautan ini lagi.</p>
-                  <Link href={`/login?next=${encodeURIComponent(`/invite/${token}`)}`} className="inline-flex h-11 w-full items-center justify-center rounded-lg bg-primary font-semibold text-white">
+                  <Link href={`/login?next=${encodeURIComponent(`/invite/${token}`)}`} className="inline-flex h-11 w-full items-center justify-center rounded-md bg-primary font-semibold text-primary-ink hover:bg-primary-hover">
                     Masuk
                   </Link>
                 </div>

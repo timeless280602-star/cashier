@@ -86,13 +86,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   const sidebar = (mobile: boolean) => (
     <nav aria-label="Navigasi utama" className="flex h-full flex-col gap-1 p-3">
       <div className={cn('mb-4 flex items-center gap-3 px-2', collapsed && !mobile && 'justify-center px-0')}>
-        <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-sm font-extrabold text-white" style={{ background: me.data?.tenant?.brandColor ?? '#DC2626' }}>
+        <div className="grid h-9 w-9 shrink-0 place-items-center rounded-md font-[family-name:var(--font-display)] text-sm font-extrabold text-white" style={{ background: me.data?.tenant?.brandColor ?? 'var(--copper)' }}>
           {(me.data?.tenant?.name ?? 'TO').slice(0, 2).toUpperCase()}
         </div>
         {(!collapsed || mobile) && (
           <div className="min-w-0">
-            <p className="truncate text-sm font-bold">{me.data?.tenant?.name ?? 'TENANT OS'}</p>
-            <p className="truncate text-xs text-muted">{me.data?.tenant?.plan.name ? `Paket ${me.data.tenant.plan.name}` : ' '}</p>
+            <p className="truncate text-sm font-bold text-shell-text">{me.data?.tenant?.name ?? 'TENANT OS'}</p>
+            <p className="truncate text-xs text-shell-muted">{me.data?.tenant?.plan.name ? `Paket ${me.data.tenant.plan.name}` : ' '}</p>
           </div>
         )}
       </div>
@@ -105,8 +105,8 @@ export function AppShell({ children }: { children: ReactNode }) {
             title={collapsed && !mobile ? n.label : undefined}
             aria-current={active ? 'page' : undefined}
             className={cn(
-              'flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm font-medium text-muted hover:bg-surface hover:text-text',
-              active && 'bg-surface font-semibold text-text shadow-[inset_3px_0_0_var(--primary)]',
+              'flex min-h-11 items-center gap-3 rounded-md px-3 text-sm font-medium text-shell-muted hover:bg-shell-2 hover:text-shell-text',
+              active && 'bg-shell-2 font-semibold text-shell-text shadow-[inset_3px_0_0_var(--copper)]',
               collapsed && !mobile && 'justify-center px-0',
             )}
           >
@@ -118,7 +118,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {!mobile && (
         <button
           onClick={() => setCollapsed(!collapsed)}
-          className={cn('mt-auto flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm text-muted hover:bg-surface hover:text-text', collapsed && 'justify-center px-0')}
+          className={cn('mt-auto flex min-h-11 items-center gap-3 rounded-md px-3 text-sm text-shell-muted hover:bg-shell-2 hover:text-shell-text', collapsed && 'justify-center px-0')}
           aria-label={collapsed ? 'Lebarkan sidebar' : 'Ciutkan sidebar'}
         >
           {collapsed ? <ChevronsRight className="h-[18px] w-[18px]" /> : <ChevronsLeft className="h-[18px] w-[18px]" />}
@@ -131,7 +131,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   if (me.isLoading || !me.data || me.data.mfaPending || me.data.device)
     return (
       <div className="flex min-h-screen">
-        <div className="hidden w-60 border-r border-border p-4 md:block">
+        <div className="hidden w-60 bg-shell p-4 md:block">
           <Skeleton className="h-9 w-40" />
         </div>
         <div className="flex-1 p-8">
@@ -143,12 +143,12 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-screen">
-      <aside className={cn('sticky top-0 hidden h-screen shrink-0 border-r border-border bg-surface-2 md:block', collapsed ? 'w-[72px]' : 'w-60')}>{sidebar(false)}</aside>
+      <aside className={cn('sticky top-0 hidden h-screen shrink-0 bg-shell md:block', collapsed ? 'w-[72px]' : 'w-60')}>{sidebar(false)}</aside>
       {mobileOpen && (
         <div className="fixed inset-0 z-40 md:hidden">
-          <div className="absolute inset-0 bg-black/60" onClick={() => setMobileOpen(false)} />
-          <aside className="absolute inset-y-0 left-0 w-72 border-r border-border bg-surface-2">
-            <button className="absolute right-3 top-3 p-2 text-muted" onClick={() => setMobileOpen(false)} aria-label="Tutup menu">
+          <div className="absolute inset-0 bg-[rgba(20,24,21,0.5)]" onClick={() => setMobileOpen(false)} />
+          <aside className="absolute inset-y-0 left-0 w-72 bg-shell">
+            <button className="absolute right-3 top-3 p-2 text-shell-muted" onClick={() => setMobileOpen(false)} aria-label="Tutup menu">
               <X className="h-5 w-5" />
             </button>
             {sidebar(true)}
@@ -156,7 +156,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border bg-bg/90 px-4 backdrop-blur md:px-6">
+        <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border bg-surface px-4 md:px-6">
           <button className="p-2 text-muted md:hidden" onClick={() => setMobileOpen(true)} aria-label="Buka menu">
             <Menu className="h-5 w-5" />
           </button>
@@ -173,7 +173,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </nav>
           <button
             onClick={() => setPaletteOpen(true)}
-            className="ml-auto hidden h-9 w-64 items-center justify-between rounded-lg border border-border px-3 text-sm text-muted hover:text-text sm:flex"
+            className="ml-auto hidden h-9 w-64 items-center justify-between rounded-md border border-edge bg-raised px-3 text-sm text-muted hover:text-text sm:flex"
           >
             <span className="flex items-center gap-2">
               <Search className="h-4 w-4" /> Cari halaman
@@ -182,11 +182,11 @@ export function AppShell({ children }: { children: ReactNode }) {
           </button>
           <ThemeToggle />
           <DM.Root>
-            <DM.Trigger className="ml-1 grid h-9 w-9 place-items-center rounded-full border border-border bg-surface text-sm font-bold sm:ml-0" aria-label="Menu akun">
+            <DM.Trigger className="ml-1 grid h-9 w-9 place-items-center rounded-full bg-shell text-sm font-bold text-shell-text sm:ml-0" aria-label="Menu akun">
               {me.data.user.name.slice(0, 1).toUpperCase()}
             </DM.Trigger>
             <DM.Portal>
-              <DM.Content align="end" sideOffset={8} className="z-50 min-w-64 rounded-xl border border-border bg-surface p-1.5 shadow-xl">
+              <DM.Content align="end" sideOffset={8} className="z-50 min-w-64 rounded-md border border-border bg-raised p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.18)]">
                 <div className="px-3 py-2">
                   <p className="text-sm font-semibold">{me.data.user.name}</p>
                   <p className="text-xs text-muted">{me.data.user.email}</p>
@@ -200,7 +200,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                         key={m.tenantId}
                         disabled={m.tenantStatus !== 'active'}
                         onSelect={() => switchTenant(m.tenantId)}
-                        className="flex cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-sm outline-none data-[disabled]:opacity-50 data-[highlighted]:bg-border/60"
+                        className="flex cursor-pointer items-center justify-between rounded-md px-3 py-2 text-sm outline-none data-[disabled]:opacity-50 data-[highlighted]:bg-surface-2"
                       >
                         <span>{m.tenantName}</span>
                         {m.tenantId === me.data.tenant?.id && <span className="text-xs text-success-text">Aktif</span>}
@@ -209,17 +209,17 @@ export function AppShell({ children }: { children: ReactNode }) {
                   </>
                 )}
                 <DM.Separator className="my-1 h-px bg-border" />
-                <DM.Item onSelect={() => router.push('/app/security')} className="cursor-pointer rounded-lg px-3 py-2 text-sm outline-none data-[highlighted]:bg-border/60">
+                <DM.Item onSelect={() => router.push('/app/security')} className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-surface-2">
                   Keamanan akun
                 </DM.Item>
-                <DM.Item onSelect={logout} className="flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm text-primary-text outline-none data-[highlighted]:bg-border/60">
+                <DM.Item onSelect={logout} className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm text-danger-text outline-none data-[highlighted]:bg-surface-2">
                   <LogOut className="h-4 w-4" /> Keluar
                 </DM.Item>
               </DM.Content>
             </DM.Portal>
           </DM.Root>
         </header>
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 md:px-8 md:py-8">
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 md:px-8 md:py-7">
           {!me.data.tenant && !path.startsWith('/platform') && !path.startsWith('/app/security') ? <NoTenant me={me.data} /> : children}
         </main>
       </div>
@@ -242,18 +242,18 @@ function NoTenant({ me }: { me: Me }) {
 }
 
 function ThemeToggle() {
-  const [light, setLight] = useState(false);
-  useEffect(() => setLight(document.documentElement.classList.contains('light')), []);
+  const [light, setLight] = useState(true);
+  useEffect(() => setLight(!document.documentElement.classList.contains('dark')), []);
   const toggle = () => {
     const next = !light;
-    document.documentElement.classList.toggle('light', next);
+    document.documentElement.classList.toggle('dark', !next);
     try {
       localStorage.setItem('tos-theme', next ? 'light' : 'dark');
     } catch {}
     setLight(next);
   };
   return (
-    <button onClick={toggle} className="grid h-9 w-9 place-items-center rounded-lg text-muted hover:bg-surface hover:text-text" aria-label={light ? 'Mode gelap' : 'Mode terang'}>
+    <button onClick={toggle} className="grid h-9 w-9 place-items-center rounded-md text-muted hover:bg-surface-2 hover:text-text" aria-label={light ? 'Mode gelap' : 'Mode terang'}>
       {light ? <Moon className="h-[18px] w-[18px]" /> : <Sun className="h-[18px] w-[18px]" />}
     </button>
   );
@@ -270,8 +270,8 @@ function CommandPalette({ items, onClose }: { items: NavItem[]; onClose: () => v
     router.push(n.href);
   };
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 px-4 pt-[15vh]" onClick={onClose} role="dialog" aria-label="Cari halaman">
-      <div className="w-full max-w-lg overflow-hidden rounded-xl border border-border bg-surface shadow-xl" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-[rgba(20,24,21,0.5)] px-4 pt-[15vh]" onClick={onClose} role="dialog" aria-label="Cari halaman">
+      <div className="w-full max-w-lg overflow-hidden rounded-[10px] border border-border bg-surface shadow-[0_24px_60px_rgba(0,0,0,0.28)]" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2 border-b border-border px-4">
           <Search className="h-4 w-4 text-muted" />
           <input
@@ -296,7 +296,7 @@ function CommandPalette({ items, onClose }: { items: NavItem[]; onClose: () => v
           {results.length === 0 && <li className="px-3 py-6 text-center text-sm text-muted">Tidak ada halaman yang cocok</li>}
           {results.map((n, idx) => (
             <li key={n.href}>
-              <button onMouseEnter={() => setI(idx)} onClick={() => go(n)} className={cn('flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm', idx === i && 'bg-border/60')}>
+              <button onMouseEnter={() => setI(idx)} onClick={() => go(n)} className={cn('flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm', idx === i && 'bg-select')}>
                 <n.icon className="h-4 w-4 text-muted" /> {n.label}
               </button>
             </li>

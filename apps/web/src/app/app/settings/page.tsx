@@ -41,7 +41,7 @@ export default function SettingsPage() {
             </div>
             <Field label="Warna brand" htmlFor="s-color" error={errs.fields.brandColor} hint="Dipakai untuk logo inisial dan aksen di aplikasi Anda.">
               <div className="flex items-center gap-3">
-                <input type="color" aria-label="Pilih warna" value={f.brandColor} onChange={(e) => setF({ ...f, brandColor: e.target.value.toUpperCase() })} className="h-11 w-14 cursor-pointer rounded-lg border border-border bg-bg" />
+                <input type="color" aria-label="Pilih warna" value={f.brandColor} onChange={(e) => setF({ ...f, brandColor: e.target.value.toUpperCase() })} className="h-11 w-14 cursor-pointer rounded-md border border-border bg-bg" />
                 <Input id="s-color" className="w-36 font-mono" value={f.brandColor} onChange={(e) => setF({ ...f, brandColor: e.target.value })} />
               </div>
             </Field>

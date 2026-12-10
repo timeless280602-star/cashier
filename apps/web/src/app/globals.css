@@ -1,55 +1,113 @@
 @import 'tailwindcss';
 
-/* TENANT OS tokens (Phase 0 design system). Dark is the default; .light switches to light mode. */
-@custom-variant light (&:where(.light, .light *));
+/* TENANT OS tokens: Hospitality Precision (design system v1, concept A "Service Atelier").
+   Light porcelain is the default; .dark switches to the graphite night theme.
+   Rust/copper is the TENANT OS action colour; danger has its own red. Tenant brand colours stay separate. */
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg: #09090b;
-  --surface: #18181b;
-  --surface-2: #111113;
-  --border: #27272a;
-  --text: #f4f4f5;
-  --muted: #a1a1aa;
-  --primary: #dc2626;
-  --primary-text: #f87171; /* red as small text on dark needs the lighter tint for AA contrast */
-  --success: #22c55e;
-  --success-text: #4ade80;
-  --warning: #f59e0b;
-  --warning-text: #fbbf24;
-  --info: #3b82f6;
-  --info-text: #60a5fa;
-  color-scheme: dark;
-}
-.light {
-  --bg: #ffffff;
-  --surface: #f4f4f5;
-  --surface-2: #fafafa;
-  --border: #e4e4e7;
-  --text: #09090b;
-  --muted: #52525b;
-  --primary-text: #b91c1c;
-  --success-text: #15803d;
-  --warning-text: #b45309;
-  --info-text: #1d4ed8;
+  --bg: #f2f0eb; /* canvas */
+  --surface: #fcfbf8;
+  --surface-2: #eae6df; /* muted band, table heads */
+  --raised: #ffffff;
+  --border: #d8d5cd;
+  --edge: #8f8a80; /* input boundary, 3:1 against raised */
+  --text: #242722;
+  --muted: #5c615a;
+  --shell: #202622; /* app rail, station strip */
+  --shell-2: #2a312c;
+  --shell-text: #f5f2ea;
+  --shell-muted: #b8bdb4;
+  --shell-line: #414943;
+  --primary: #943f2d; /* rust action */
+  --primary-hover: #7e3424;
+  --primary-ink: #ffffff;
+  --primary-text: #943f2d;
+  --copper: #bb7053; /* non-text accent */
+  --select: #f6e9e2;
+  --danger: #b3261e;
+  --danger-text: #b3261e;
+  --danger-bg: #f8e3e0;
+  --success: #2e6b47;
+  --success-text: #2e6b47;
+  --success-bg: #e3efe6;
+  --warning: #a06c00;
+  --warning-text: #7a5300;
+  --warning-bg: #f6ebcf;
+  --info: #2d5b8a;
+  --info-text: #2d5b8a;
+  --info-bg: #e2ebf4;
   color-scheme: light;
+}
+.dark {
+  --bg: #191e1b;
+  --surface: #222925;
+  --surface-2: #2a312d;
+  --raised: #2d3530;
+  --border: #414943;
+  --edge: #7d877f;
+  --text: #f2efe7;
+  --muted: #b7bfb5;
+  --shell: #121613;
+  --shell-2: #1c221e;
+  --shell-text: #f2efe7;
+  --shell-muted: #aeb6ac;
+  --shell-line: #353d37;
+  --primary: #d58b70;
+  --primary-hover: #e39f86;
+  --primary-ink: #1e1410;
+  --primary-text: #d58b70;
+  --copper: #c98262;
+  --select: #3a2c25;
+  --danger: #f2a097;
+  --danger-text: #f2a097;
+  --danger-bg: #3d2321;
+  --success: #8fcb9f;
+  --success-text: #8fcb9f;
+  --success-bg: #1f3326;
+  --warning: #e8c36a;
+  --warning-text: #e8c36a;
+  --warning-bg: #3a3020;
+  --info: #9cc1e6;
+  --info-text: #9cc1e6;
+  --info-bg: #1f2c3a;
+  color-scheme: dark;
 }
 
 @theme inline {
   --color-bg: var(--bg);
   --color-surface: var(--surface);
   --color-surface-2: var(--surface-2);
+  --color-raised: var(--raised);
   --color-border: var(--border);
+  --color-edge: var(--edge);
   --color-text: var(--text);
   --color-muted: var(--muted);
+  --color-shell: var(--shell);
+  --color-shell-2: var(--shell-2);
+  --color-shell-text: var(--shell-text);
+  --color-shell-muted: var(--shell-muted);
+  --color-shell-line: var(--shell-line);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-ink: var(--primary-ink);
   --color-primary-text: var(--primary-text);
+  --color-copper: var(--copper);
+  --color-select: var(--select);
+  --color-danger: var(--danger);
+  --color-danger-text: var(--danger-text);
+  --color-danger-bg: var(--danger-bg);
   --color-success: var(--success);
   --color-success-text: var(--success-text);
+  --color-success-bg: var(--success-bg);
   --color-warning: var(--warning);
   --color-warning-text: var(--warning-text);
+  --color-warning-bg: var(--warning-bg);
   --color-info: var(--info);
   --color-info-text: var(--info-text);
-  --font-sans: var(--font-jakarta), Inter, system-ui, sans-serif;
+  --color-info-bg: var(--info-bg);
+  --font-sans: var(--font-plex), 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: var(--font-manrope), Manrope, var(--font-plex), system-ui, sans-serif;
 }
 
 html,
@@ -59,6 +117,7 @@ body {
 }
 body {
   font-family: var(--font-sans);
+  font-size: 15px;
   -webkit-font-smoothing: antialiased;
 }
 * {
@@ -73,4 +132,17 @@ body {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* Headings and figures use the display face; numbers in data are tabular. */
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
+}
+.num,
+table td,
+table th {
+  font-variant-numeric: tabular-nums;
 }

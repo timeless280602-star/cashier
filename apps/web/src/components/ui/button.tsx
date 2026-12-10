@@ -4,10 +4,10 @@ import { cn } from '@/lib/utils';
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
 const styles: Record<Variant, string> = {
-  primary: 'bg-primary text-white hover:bg-red-700 border-primary',
-  secondary: 'bg-surface text-text hover:bg-border/60 border-border',
-  ghost: 'bg-transparent text-muted hover:text-text hover:bg-surface border-transparent',
-  danger: 'bg-transparent text-primary-text hover:bg-primary/10 border-primary/40',
+  primary: 'bg-primary text-primary-ink hover:bg-primary-hover border-primary',
+  secondary: 'bg-raised text-text hover:border-muted border-border',
+  ghost: 'bg-transparent text-muted hover:text-text hover:bg-surface-2 border-transparent',
+  danger: 'bg-transparent text-danger-text hover:bg-danger-bg border-danger/40',
 };
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -25,10 +25,10 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       ref={ref}
       disabled={disabled || loading}
       className={cn(
-        'inline-flex items-center justify-center gap-2 rounded-lg border font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+        'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md border font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50',
         size === 'sm' && 'h-9 px-3 text-sm',
-        size === 'md' && 'h-10 px-4 text-sm',
-        size === 'lg' && 'h-12 px-5 text-base',
+        size === 'md' && 'h-11 px-4 text-sm',
+        size === 'lg' && 'h-[52px] px-5 text-base',
         styles[variant],
         className,
       )}
