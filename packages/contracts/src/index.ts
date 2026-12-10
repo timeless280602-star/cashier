@@ -10,3 +10,4 @@ export * from './insight';
 export * from './offline';
 export * from './drawer';
 export * from './preferences';
+export * from './notifications';

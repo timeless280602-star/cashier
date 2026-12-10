@@ -12,6 +12,7 @@ import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { api, ApiError, type Me } from '@/lib/api';
 import { can, useMe } from '@/lib/hooks';
+import { NotificationBell } from './notification-bell';
 import { cn } from '@/lib/utils';
 import { Skeleton } from '@/components/ui/misc';
 import { NAV, PLATFORM_NAV, type NavItem } from './nav';
@@ -200,6 +201,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </span>
             <kbd className="rounded border border-border px-1.5 text-xs">⌘K</kbd>
           </button>
+          {me.data.tenant && <NotificationBell />}
           <button onClick={() => setLookOpen(true)} className="grid h-9 w-9 place-items-center rounded-md text-muted hover:bg-surface-2 hover:text-text" aria-label="Tampilan" title="Tampilan: warna, ukuran tulisan, mode gelap" data-testid="look-open">
             <Palette className="h-[18px] w-[18px]" />
           </button>

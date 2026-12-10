@@ -131,7 +131,7 @@ export class AuthService {
       if (v === null) delete tours[k as TourKey];
       else tours[k as TourKey] = v;
     }
-    const next: UserPreferences = { appearance: { ...cur.appearance, ...b.appearance }, tours };
+    const next: UserPreferences = { appearance: { ...cur.appearance, ...b.appearance }, tours, ...(b.notifications ?? cur.notifications ? { notifications: b.notifications ?? cur.notifications } : {}) };
     await this.db.system.user.update({ where: { id: auth.user.id }, data: { preferences: next as object } });
     return next;
   }

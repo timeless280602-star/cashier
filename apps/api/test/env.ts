@@ -18,4 +18,5 @@ export const TEST_ENV: Record<string, string> = {
   MEDIA_DIR: '/tmp/tos-test-media',
   SELF_ORDER_SWEEP_MS: '0',
   FINANCE_POST_MS: '0',
+  NOTIFY_SCAN_MS: '0',
 };

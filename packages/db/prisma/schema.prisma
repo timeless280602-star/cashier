@@ -2032,3 +2032,35 @@ model CashMovement {
   @@index([tenantId, deviceId, createdAt])
   @@map("cash_movements")
 }
+
+/// Phase 8d: notification centre (rows written by the scanner, one per dedupe key; see migration 20261217000000)
+model Notification {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  outletId  String?  @map("outlet_id") @db.Uuid
+  kind      String
+  severity  String   @default("info")
+  title     String
+  body      String   @default("")
+  href      String?
+  perm      String
+  dedupeKey String   @map("dedupe_key")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  reads     NotificationRead[]
+
+  @@unique([tenantId, dedupeKey], map: "notifications_dedupe")
+  @@index([tenantId, createdAt(sort: Desc)], map: "notifications_tenant_created_idx")
+  @@map("notifications")
+}
+
+model NotificationRead {
+  tenantId       String       @map("tenant_id") @db.Uuid
+  notificationId String       @map("notification_id") @db.Uuid
+  userId         String       @map("user_id") @db.Uuid
+  readAt         DateTime     @default(now()) @map("read_at") @db.Timestamptz(3)
+  notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+
+  @@id([notificationId, userId])
+  @@index([tenantId, userId], map: "notification_reads_user_idx")
+  @@map("notification_reads")
+}

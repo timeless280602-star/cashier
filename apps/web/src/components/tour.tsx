@@ -158,6 +158,7 @@ export function appTourSteps(name: string): TourStep[] {
     { target: nav('/app/staff'), title: 'Staf & izin', body: 'Undang tim, atur role dan apa saja yang boleh mereka lakukan, termasuk PIN untuk kasir.' },
     { target: nav('/app/settings'), title: 'Pengaturan bisnis', body: 'Nama, logo, foto sampul menu QR, dan warna bisnis. Warna bisa diambil langsung dari logo Anda.' },
     { target: '[data-tour="search"]', title: 'Cari cepat', body: 'Ketik nama halaman untuk langsung pindah. Pintasan: Ctrl/⌘ + K.' },
+    { target: '[data-tour="notifications"]', title: 'Notifikasi', body: 'Stok menipis, bahan hampir kedaluwarsa, PO menunggu persetujuan, tagihan jatuh tempo, refund, selisih laci, dan ringkasan harian. Jenisnya bisa diatur lewat ikon roda gigi.' },
     { target: '[data-tour="account"]', title: 'Tampilan & tutorial', body: 'Ubah warna aksen (bebas RGB), ukuran tulisan, dan mode gelap untuk akun Anda sendiri. Tur ini juga bisa diulang dari sini.' },
     { title: 'Siap!', body: 'Mulai dengan menambahkan menu di Katalog dan memasang perangkat kasir. Data contoh bisa langsung dicoba.' },
   ];

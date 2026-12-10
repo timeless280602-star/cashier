@@ -52,6 +52,8 @@ import { PromotionService } from './modules/customers/promotions.service';
 import { ReviewsService } from './modules/customers/reviews.service';
 import { InsightController } from './modules/insight/insight.controller';
 import { InsightService } from './modules/insight/insight.service';
+import { NotificationsController } from './modules/notifications/notifications.controller';
+import { NotificationsService } from './modules/notifications/notifications.service';
 
 @Module({
   imports: [InfraModule],
@@ -81,8 +83,10 @@ import { InsightService } from './modules/insight/insight.service';
     PromotionsController,
     ReviewsController,
     InsightController,
+    NotificationsController,
   ],
   providers: [
+    NotificationsService,
     AuthService,
     SessionService,
     MembersService,

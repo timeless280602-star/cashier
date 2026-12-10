@@ -31,7 +31,7 @@ function Orders() {
   const sp = useSearchParams();
   const outlets = me.data?.tenant?.outlets ?? [];
   const [page, setPage] = useState(1);
-  const [f, setF] = useState({ q: '', outletId: '', paymentStatus: '', fulfillmentStatus: '', from: '', to: '', offline: sp.get('offline') ?? '' });
+  const [f, setF] = useState({ q: sp.get('q') ?? '', outletId: '', paymentStatus: '', fulfillmentStatus: '', from: '', to: '', offline: sp.get('offline') ?? '' });
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => { setF({ ...f, [k]: e.target.value }); setPage(1); };
   const list = useQuery({
     queryKey: ['orders', page, f],

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { NOTIFICATION_KINDS, type NotificationKind } from './notifications';
 
 /** Personal appearance and onboarding, stored per user (follows them to every device, the till included). */
 export const FONT_SCALES = ['sm', 'md', 'lg'] as const;
@@ -26,9 +27,12 @@ export const preferencesUpdateSchema = z
     appearance: appearanceSchema.optional(),
     /** a tour finished or skipped; null shows it again */
     tours: z.record(z.enum(TOURS), z.enum(['done', 'skipped']).nullable()).optional(),
+    /** notification kinds this person does not want to see */
+    notifications: z.object({ mute: z.array(z.enum(NOTIFICATION_KINDS)).max(NOTIFICATION_KINDS.length) }).strict().optional(),
   })
   .strict();
 export interface UserPreferences {
   appearance?: Appearance;
   tours?: Partial<Record<TourKey, 'done' | 'skipped'>>;
+  notifications?: { mute: NotificationKind[] };
 }

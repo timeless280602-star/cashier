@@ -283,4 +283,22 @@ test('cash drawer session with a serial thermal printer: receipt, drawer pulse, 
   await shot(page, 'e8-09-bo-drawer');
   const j = await (await api.get('/api/v1/finance/journals?sourceType=cash_drawer')).json();
   expect(j.items.length).toBeGreaterThanOrEqual(1);
+
+  // the owner is notified of the short drawer (Phase 8d notification centre): read, then mute
+  const titles = async () => ((await (await api.get('/api/v1/notifications')).json()).items as { title: string }[]).map((i) => i.title);
+  await expect.poll(titles, { timeout: 40_000, intervals: [2_000] }).toContain('Selisih laci kurang Rp2.000');
+  await page.reload();
+  await expect(page.getByTestId('notif-count')).toBeVisible();
+  await page.getByTestId('notif-bell').click();
+  const item = page.getByTestId('notif-item').filter({ hasText: 'Selisih laci kurang Rp2.000' });
+  await expect(item).toContainText('Kembalian salah hitung');
+  await shot(page, 'e8-10-notifications');
+  await page.getByTestId('notif-read-all').click();
+  await expect(page.getByTestId('notif-count')).toHaveCount(0);
+  await page.getByTestId('notif-settings').click();
+  await page.getByTestId('notif-kind-suspicious').click();
+  await expect.poll(async () => (await (await api.get('/api/v1/notifications')).json()).mute).toEqual(['suspicious']);
+  await page.keyboard.press('Escape');
+  await page.getByTestId('notif-bell').click();
+  await expect(page.getByTestId('notif-item').filter({ hasText: 'Selisih laci' })).toHaveCount(0);
 });
