@@ -216,7 +216,7 @@ Laporan lengkap: `docs/phase-7-report.md`.
 
 ## Phase 8 — Lapangan: offline, printer, laci kas (+ permintaan bara 10 Des: tampilan & tutorial)
 
-Commit: 4c4ac3c, 74c05d2 (offline), cffcbfc (laci API), 7337b8f (printer + laci UI), b0020ee (tampilan, logo, tutorial),
+Commit: 4c4ac3c, 74c05d2 (offline), cffcbfc (laci API), 7337b8f (printer + laci UI), b0020ee (tampilan, logo, tutorial), 8754b7e (notifikasi),
 3516ee0 (PWA, keamanan, backup). Detail: `docs/phase-8-report.md`.
 
 ### Improvisasi

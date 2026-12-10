@@ -227,7 +227,7 @@ Skrip ini membuat bisnis uji sendiri (tidak menyentuh data asli), lalu menjalank
 dan mengecek tidak ada pesanan/pembayaran ganda. Jalankan sebelum outlet mulai jualan, bukan saat jam ramai.
 
 ```bash
-cd ~/tenant-os
+cd /opt/tenant-os
 docker run --rm --network host -v "$PWD/infra/scripts:/s:ro" node:22-alpine \
   node /s/loadtest.mjs --api http://127.0.0.1:3100/api/v1 --origin https://pos.domainanda.com --tills 12 --seconds 60
 ```
