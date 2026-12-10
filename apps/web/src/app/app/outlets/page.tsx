@@ -8,6 +8,7 @@ import { can, useFormErrors, useMe } from '@/lib/hooks';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog, Dialog } from '@/components/ui/dialog';
 import { Field, Input, Select } from '@/components/ui/input';
+import { SalesSettingsDialog } from '@/components/sales-settings-dialog';
 import { Badge, Card, EmptyState, ErrorState, PageHeader, Pagination, TableSkeleton } from '@/components/ui/misc';
 
 const TIMEZONES = ['Asia/Jakarta', 'Asia/Makassar', 'Asia/Jayapura'];
@@ -18,6 +19,8 @@ export default function OutletsPage() {
   const me = useMe();
   const qc = useQueryClient();
   const manage = can(me.data, 'outlet.manage');
+  const salesSettings = can(me.data, 'sales.settings');
+  const [pricing, setPricing] = useState<Outlet | null>(null);
   const [page, setPage] = useState(1);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('active');
@@ -111,6 +114,7 @@ export default function OutletsPage() {
                     <td className="px-4 py-3 text-right tabular-nums">{o.deviceCount}</td>
                     <td className="px-4 py-3"><Badge tone={o.status === 'active' ? 'success' : 'neutral'}>{o.status === 'active' ? 'Aktif' : 'Diarsipkan'}</Badge></td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
+                      {salesSettings && o.status === 'active' && <Button size="sm" variant="ghost" onClick={() => setPricing(o)}>Pajak &amp; service</Button>}
                       {manage && (
                         <>
                           <Button size="sm" variant="ghost" onClick={() => open(o)}>Ubah</Button>
@@ -148,6 +152,7 @@ export default function OutletsPage() {
           <button type="submit" className="hidden" />
         </form>
       </Dialog>
+      {pricing && <SalesSettingsDialog outlet={pricing} onClose={() => setPricing(null)} />}
       <ConfirmDialog
         open={!!confirm}
         onOpenChange={(o) => !o && setConfirm(null)}

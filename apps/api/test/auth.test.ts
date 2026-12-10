@@ -127,6 +127,7 @@ describe('MFA (TOTP)', () => {
     expect(blocked.status).toBe(401);
     expect(blocked.body.error.code).toBe('MFA_REQUIRED');
     expect((await l.get('/auth/me')).body.mfaPending).toBe(true);
+    expect((await l.patch('/auth/me/preferences', { appearance: { mode: 'dark' } })).status).toBe(401);
 
     // the code already used to enable MFA cannot be replayed
     expect((await l.post('/auth/mfa/verify', { code: enableCode })).status).toBe(400);

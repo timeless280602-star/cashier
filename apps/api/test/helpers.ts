@@ -13,7 +13,7 @@ export const uniq = (p = 'u') => `${p}${Date.now().toString(36)}${(seq++).toStri
 
 export async function createApp() {
   const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
-  const app = mod.createNestApplication();
+  const app = mod.createNestApplication({ rawBody: true });
   configureApp(app);
   await app.init();
   await app.get(RedisService).client.flushdb();

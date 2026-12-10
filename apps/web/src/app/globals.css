@@ -37,6 +37,10 @@
   --info: #2d5b8a;
   --info-text: #2d5b8a;
   --info-bg: #e2ebf4;
+  /* chart marks (validated with the dataviz palette checks: light vs --surface) */
+  --chart-pos: #bb7053;
+  --chart-neg: #3a6ea5;
+  --chart-3: #7a8a2e;
   color-scheme: light;
 }
 .dark {
@@ -71,6 +75,9 @@
   --info: #9cc1e6;
   --info-text: #9cc1e6;
   --info-bg: #1f2c3a;
+  --chart-pos: #d27d58;
+  --chart-neg: #5b9ae0;
+  --chart-3: #8a9b38;
   color-scheme: dark;
 }
 
@@ -110,6 +117,10 @@
   --font-display: var(--font-manrope), Manrope, var(--font-plex), system-ui, sans-serif;
 }
 
+html {
+  /* personal font size (Tampilan): rem-based sizes follow */
+  font-size: calc(100% * var(--fs, 1));
+}
 html,
 body {
   background: var(--bg);
@@ -117,7 +128,7 @@ body {
 }
 body {
   font-family: var(--font-sans);
-  font-size: 15px;
+  font-size: calc(15px * var(--fs, 1));
   -webkit-font-smoothing: antialiased;
 }
 * {
@@ -146,3 +157,25 @@ table td,
 table th {
   font-variant-numeric: tabular-nums;
 }
+
+/* Onboarding tour (back office and till) */
+.tos-tour { position: fixed; inset: 0; z-index: 80; }
+.tos-tour-dim { position: fixed; inset: 0; background: rgba(15, 18, 16, 0.62); }
+.tos-tour-hole { position: fixed; border-radius: 10px; box-shadow: 0 0 0 9999px rgba(15, 18, 16, 0.62), 0 0 0 2px var(--copper); transition: top .25s ease, left .25s ease, width .25s ease, height .25s ease; pointer-events: none; }
+.tos-tour-card { position: fixed; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; box-shadow: 0 24px 60px rgba(0, 0, 0, .32); transition: top .25s ease, left .25s ease; font-size: calc(14px * var(--fs, 1)); line-height: 1.5; }
+.tos-tour-card h2 { font-family: var(--font-display); font-size: 1.2em; font-weight: 800; margin: 6px 0 4px; letter-spacing: -.01em; }
+.tos-tour-card p { margin: 0; color: var(--muted); }
+.tos-tour-head { display: flex; align-items: center; justify-content: space-between; }
+.tos-tour-n { display: inline-flex; align-items: center; gap: 6px; font-size: .8em; font-weight: 700; color: var(--primary-text); font-variant-numeric: tabular-nums; }
+.tos-tour-x, .tos-tour-back { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; color: var(--muted); background: none; border: 0; cursor: pointer; }
+.tos-tour-back { border: 1px solid var(--border); }
+.tos-tour-x:hover, .tos-tour-back:hover { background: var(--surface-2); color: var(--text); }
+.tos-tour-bar { display: flex; gap: 3px; margin: 14px 0 12px; }
+.tos-tour-bar i { flex: 1; height: 3px; border-radius: 2px; background: var(--border); }
+.tos-tour-bar i.on { background: var(--primary); }
+.tos-tour-foot { display: flex; align-items: center; gap: 8px; }
+.tos-tour-skip { background: none; border: 0; color: var(--muted); font-weight: 600; cursor: pointer; padding: 6px 4px; font-size: .92em; }
+.tos-tour-skip:hover { color: var(--text); text-decoration: underline; }
+.tos-tour-next { display: inline-flex; align-items: center; gap: 6px; background: var(--primary); color: var(--primary-ink); border: 0; border-radius: 8px; padding: 8px 14px; font-weight: 700; cursor: pointer; font-size: .95em; }
+.tos-tour-next:hover { background: var(--primary-hover); }
+@media (prefers-reduced-motion: reduce) { .tos-tour-hole, .tos-tour-card { transition: none; } }

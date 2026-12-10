@@ -18,7 +18,7 @@ export interface AuthContext {
     outletIds: string[];
   };
   /** Present for PIN sessions started on a registered POS/KDS device. */
-  device?: { id: string; outletId: string };
+  device?: { id: string; outletId: string; type: 'pos' | 'kds'; stationId: string | null };
 }
 
 export type AuthedRequest = Request & { auth?: AuthContext };

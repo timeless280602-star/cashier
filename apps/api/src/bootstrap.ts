@@ -3,6 +3,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { loadConfig } from './config';
+import { RealtimeService } from './infra/realtime.service';
 
 /** Shared by main.ts and the integration tests so tests exercise the real HTTP stack. */
 export function configureApp(app: INestApplication) {
@@ -14,6 +15,7 @@ export function configureApp(app: INestApplication) {
   app.use(cookieParser());
   app.setGlobalPrefix('api/v1', { exclude: ['health'] });
   app.enableShutdownHooks();
+  app.get(RealtimeService).attach(app.getHttpServer());
   return cfg;
 }
 

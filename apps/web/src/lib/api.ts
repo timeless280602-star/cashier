@@ -10,16 +10,54 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api/v1${path}`, {
+/** The server could not be reached at all (no network, or the proxy in front of the API is down). */
+export const NETWORK = 'NETWORK';
+export const isNetworkError = (e: unknown) => e instanceof ApiError && e.code === NETWORK;
+
+/** Phase 8: whether the last request reached the server; the till switches to offline selling on this. */
+type Reach = (ok: boolean) => void;
+const reachListeners = new Set<Reach>();
+export function onReach(f: Reach) {
+  reachListeners.add(f);
+  return () => void reachListeners.delete(f);
+}
+export function reportReach(ok: boolean) {
+  for (const f of reachListeners) f(ok);
+}
+
+/** fetch that turns "no answer" (offline, gateway down) into ApiError NETWORK and reports reachability. */
+export async function reach(input: string, init: RequestInit): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(input, init);
+  } catch {
+    reportReach(false);
+    throw new ApiError(0, NETWORK, 'Tidak ada koneksi ke server');
+  }
+  // the web server answers but the API behind it does not
+  if (res.status === 502 || res.status === 503 || res.status === 504) {
+    reportReach(false);
+    throw new ApiError(res.status, NETWORK, 'Server tidak dapat dihubungi');
+  }
+  reportReach(true);
+  return res;
+}
+
+async function request<T>(method: string, path: string, body?: unknown, extra?: Record<string, string>): Promise<T> {
+  const res = await reach(`/api/v1${path}`, {
     method,
     credentials: 'same-origin',
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    headers: body !== undefined ? { 'Content-Type': 'application/json', ...extra } : extra,
     body: body !== undefined ? JSON.stringify(body) : undefined,
     cache: 'no-store',
   });
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  let data: any = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    // an HTML error page from a proxy: no JSON error body
+  }
   if (!res.ok) {
     const e = data?.error ?? {};
     throw new ApiError(res.status, e.code ?? 'ERROR', e.message ?? 'Terjadi kesalahan', e.details);
@@ -29,7 +67,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 export const api = {
   get: <T>(p: string) => request<T>('GET', p),
-  post: <T>(p: string, b?: unknown) => request<T>('POST', p, b ?? {}),
+  post: <T>(p: string, b?: unknown, headers?: Record<string, string>) => request<T>('POST', p, b ?? {}, headers),
   patch: <T>(p: string, b: unknown) => request<T>('PATCH', p, b),
   put: <T>(p: string, b: unknown) => request<T>('PUT', p, b),
   del: <T>(p: string) => request<T>('DELETE', p),
@@ -44,7 +82,7 @@ export function qs(params: Record<string, string | number | undefined | null>) {
 
 // ---------------------------------------------------------------- types returned by the API
 export interface Me {
-  user: { id: string; email: string; name: string; isPlatformAdmin: boolean; mfaEnabled: boolean };
+  user: { id: string; email: string; name: string; isPlatformAdmin: boolean; mfaEnabled: boolean; preferences?: import('@tenant-os/contracts').UserPreferences };
   mfaPending?: boolean;
   device: { id: string; outletId: string } | null;
   tenant: null | {
@@ -54,8 +92,11 @@ export interface Me {
     timezone: string;
     locale: string;
     brandColor: string;
+    logoUrl?: string | null;
     plan: { code: string; name: string };
     role: { key: string };
+    /** Phase 8: stamped on offline sales */
+    membershipId: string;
     permissions: string[];
     allOutlets: boolean;
     outlets: { id: string; name: string; code: string }[];
@@ -110,6 +151,7 @@ export interface Device {
   id: string;
   name: string;
   type: 'pos' | 'kds';
+  stationId: string | null;
   status: 'pending' | 'active' | 'revoked';
   lastSeenAt: string | null;
   activationExpiry: string | null;

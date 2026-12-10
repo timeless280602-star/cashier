@@ -26,7 +26,8 @@ test('owner onboarding, staff invitation, device PIN login', async ({ browser })
   await page.getByLabel('Nama outlet pertama (opsional)').fill(owner.outlet);
   await page.getByRole('button', { name: 'Buat akun bisnis' }).click();
   await expect(page.getByRole('heading', { name: 'Ringkasan' })).toBeVisible();
-  await expect(page.getByText(/Masuk sebagai Bima/)).toBeVisible();
+  // since Phase 7 Ringkasan is the sales dashboard; the setup steps stay on top until they are done
+  await expect(page.getByText(/Penyiapan \d dari \d selesai/)).toBeVisible();
   await shot(page, '02-overview');
 
   await page.getByRole('link', { name: 'Outlet' }).first().click();
@@ -82,8 +83,9 @@ test('owner onboarding, staff invitation, device PIN login', async ({ browser })
   await shot(tablet, '07-pos-staff-picker');
   await tablet.getByRole('button', { name: /Rina Kasir/ }).click();
   for (const d of '246810') await tablet.getByRole('button', { name: d, exact: true }).click();
-  await expect(tablet.getByText('Masuk sebagai')).toBeVisible();
-  await expect(tablet.getByRole('heading', { name: cashier.name })).toBeVisible();
+  // signed in: the POS workstation opens (empty menu until Phase 2 catalog is filled)
+  await expect(tablet.getByText('Belum ada menu untuk outlet ini')).toBeVisible();
+  await expect(tablet.getByTitle(cashier.name)).toBeVisible();
   await shot(tablet, '08-pos-signed-in');
 
   // owner sees the trail in the audit log
@@ -93,7 +95,10 @@ test('owner onboarding, staff invitation, device PIN login', async ({ browser })
   await shot(page, '09-audit-log');
 
   // dark mode works too (light porcelain is the default)
-  await page.getByRole('button', { name: 'Mode gelap' }).click();
+  await page.getByTestId('look-open').click();
+  await page.getByRole('radio', { name: 'Gelap' }).click();
+  await page.getByTestId('appearance-save').click();
+  await expect(page.locator('html')).toHaveClass(/dark/);
   await page.getByRole('link', { name: 'Staf' }).first().click();
   await expect(page).toHaveURL(/\/app\/staff$/);
   await expect(page.locator('td', { hasText: cashier.email })).toBeVisible();

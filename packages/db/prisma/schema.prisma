@@ -1,4 +1,5 @@
-// TENANT OS — Phase 1 schema (platform, identity, tenant, outlet, RBAC, devices, audit).
+// TENANT OS schema. Phase 1: platform, identity, tenant, outlet, RBAC, devices, audit.
+// Phase 2: catalog, modifiers, per-outlet prices and sales settings, orders, payments, refunds, outbox.
 //
 // Tenant isolation: every table with a tenant_id column is protected by PostgreSQL
 // Row-Level Security (see migrations/*_rls). Relations between tenant-owned tables use
@@ -9,8 +10,8 @@ generator client {
 }
 
 datasource db {
-  provider  = "postgresql"
-  url       = env("DATABASE_OWNER_URL")
+  provider = "postgresql"
+  url      = env("DATABASE_OWNER_URL")
 }
 
 enum TenantStatus {
@@ -47,14 +48,14 @@ enum DeviceStatus {
 // ---------------------------------------------------------------- platform
 
 model Plan {
-  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  code        String   @unique
-  name        String
-  maxOutlets  Int      @map("max_outlets")
-  maxMembers  Int      @map("max_members")
-  maxDevices  Int      @map("max_devices")
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  tenants     Tenant[]
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code       String   @unique
+  name       String
+  maxOutlets Int      @map("max_outlets")
+  maxMembers Int      @map("max_members")
+  maxDevices Int      @map("max_devices")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  tenants    Tenant[]
 
   @@map("plans")
 }
@@ -70,6 +71,8 @@ model User {
   isPlatformAdmin Boolean      @default(false) @map("is_platform_admin")
   mfaSecretEnc    String?      @map("mfa_secret_enc") // AES-256-GCM, key from MFA_ENCRYPTION_KEY
   mfaEnabled      Boolean      @default(false) @map("mfa_enabled")
+  /// appearance (accent, font scale, mode) and onboarding progress; see contracts userPreferencesSchema
+  preferences     Json         @default("{}")
   createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
   memberships     Membership[]
@@ -79,20 +82,20 @@ model User {
 }
 
 model Session {
-  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId        String    @map("user_id") @db.Uuid
-  tokenHash     String    @unique @map("token_hash")
-  tenantId      String?   @map("tenant_id") @db.Uuid // currently selected tenant
-  deviceId      String?   @map("device_id") @db.Uuid // set for PIN sessions on a POS/KDS device
-  outletId      String?   @map("outlet_id") @db.Uuid // set for PIN sessions
-  mfaPending    Boolean   @default(false) @map("mfa_pending")
-  ip            String?
-  userAgent     String?   @map("user_agent")
-  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  lastSeenAt    DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
-  expiresAt     DateTime  @map("expires_at") @db.Timestamptz(3)
-  revokedAt     DateTime? @map("revoked_at") @db.Timestamptz(3)
-  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash")
+  tenantId   String?   @map("tenant_id") @db.Uuid // currently selected tenant
+  deviceId   String?   @map("device_id") @db.Uuid // set for PIN sessions on a POS/KDS device
+  outletId   String?   @map("outlet_id") @db.Uuid // set for PIN sessions
+  mfaPending Boolean   @default(false) @map("mfa_pending")
+  ip         String?
+  userAgent  String?   @map("user_agent")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastSeenAt DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(3)
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@map("sessions")
@@ -101,41 +104,54 @@ model Session {
 // ---------------------------------------------------------------- tenant
 
 model Tenant {
-  id          String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  slug        String       @unique
-  name        String
-  status      TenantStatus @default(active)
-  planId      String       @map("plan_id") @db.Uuid
-  timezone    String       @default("Asia/Jakarta")
-  locale      String       @default("id-ID")
-  currency    String       @default("IDR")
-  brandColor  String       @default("#DC2626") @map("brand_color")
-  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
-  plan        Plan         @relation(fields: [planId], references: [id])
-  outlets     Outlet[]
-  roles       Role[]
-  memberships Membership[]
-  invitations Invitation[]
-  devices     Device[]
+  id             String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug           String          @unique
+  name           String
+  status         TenantStatus    @default(active)
+  planId         String          @map("plan_id") @db.Uuid
+  timezone       String          @default("Asia/Jakarta")
+  locale         String          @default("id-ID")
+  currency       String          @default("IDR")
+  brandColor     String          @default("#943F2D") @map("brand_color")
+  logoKey        String?         @map("logo_key")
+  coverKey       String?         @map("cover_key")
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  plan           Plan            @relation(fields: [planId], references: [id])
+  outlets        Outlet[]
+  roles          Role[]
+  memberships    Membership[]
+  invitations    Invitation[]
+  devices        Device[]
+  categories     Category[]
+  products       Product[]
+  modGroups      ModifierGroup[]
+  orders         Order[]
+  paymentGateway PaymentGateway?
 
   @@map("tenants")
 }
 
 model Outlet {
-  id          String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenantId    String             @map("tenant_id") @db.Uuid
-  code        String
-  name        String
-  address     String?
-  phone       String?
-  timezone    String             @default("Asia/Jakarta")
-  status      OutletStatus       @default(active)
-  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
-  tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  members     MembershipOutlet[]
-  devices     Device[]
+  id        String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String               @map("tenant_id") @db.Uuid
+  code      String
+  name      String
+  address   String?
+  phone     String?
+  timezone  String               @default("Asia/Jakarta")
+  status    OutletStatus         @default(active)
+  createdAt DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenant    Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  members   MembershipOutlet[]
+  devices   Device[]
+  settings  OutletSalesSettings?
+  products  ProductOutlet[]
+  orders    Order[]
+  stations  Station[]
+  areas     DiningArea[]
+  tables    DiningTable[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -161,19 +177,19 @@ model Role {
 }
 
 model Membership {
-  id            String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenantId      String             @map("tenant_id") @db.Uuid
-  userId        String             @map("user_id") @db.Uuid
-  roleId        String             @map("role_id") @db.Uuid
-  status        MembershipStatus   @default(active)
-  allOutlets    Boolean            @default(false) @map("all_outlets")
-  pinHash       String?            @map("pin_hash")
-  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt     DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
-  tenant        Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  role          Role               @relation(fields: [tenantId, roleId], references: [tenantId, id])
-  outlets       MembershipOutlet[]
+  id         String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String             @map("tenant_id") @db.Uuid
+  userId     String             @map("user_id") @db.Uuid
+  roleId     String             @map("role_id") @db.Uuid
+  status     MembershipStatus   @default(active)
+  allOutlets Boolean            @default(false) @map("all_outlets")
+  pinHash    String?            @map("pin_hash")
+  createdAt  DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenant     Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role       Role               @relation(fields: [tenantId, roleId], references: [tenantId, id])
+  outlets    MembershipOutlet[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
@@ -193,20 +209,20 @@ model MembershipOutlet {
 }
 
 model Invitation {
-  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenantId    String    @map("tenant_id") @db.Uuid
-  email       String
-  roleId      String    @map("role_id") @db.Uuid
-  allOutlets  Boolean   @default(false) @map("all_outlets")
-  outletIds   String[]  @map("outlet_ids") @db.Uuid
-  tokenHash   String    @unique @map("token_hash")
-  invitedBy   String    @map("invited_by") @db.Uuid
-  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(3)
-  acceptedAt  DateTime? @map("accepted_at") @db.Timestamptz(3)
-  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(3)
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  role        Role      @relation(fields: [tenantId, roleId], references: [tenantId, id])
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  email      String
+  roleId     String    @map("role_id") @db.Uuid
+  allOutlets Boolean   @default(false) @map("all_outlets")
+  outletIds  String[]  @map("outlet_ids") @db.Uuid
+  tokenHash  String    @unique @map("token_hash")
+  invitedBy  String    @map("invited_by") @db.Uuid
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  acceptedAt DateTime? @map("accepted_at") @db.Timestamptz(3)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  tenant     Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  role       Role      @relation(fields: [tenantId, roleId], references: [tenantId, id])
 
   @@map("invitations")
 }
@@ -222,6 +238,7 @@ model Device {
   activationExpiry DateTime?    @map("activation_expiry") @db.Timestamptz(3)
   tokenHash        String?      @unique @map("token_hash") // long-lived device credential
   lastSeenAt       DateTime?    @map("last_seen_at") @db.Timestamptz(3)
+  stationId        String?      @map("station_id") @db.Uuid // KDS: the station this screen shows (null = all)
   createdBy        String       @map("created_by") @db.Uuid
   createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -246,4 +263,1804 @@ model AuditLog {
 
   @@index([tenantId, createdAt(sort: Desc)])
   @@map("audit_logs")
+}
+
+// ================================================================ Phase 2: catalog
+
+enum CatalogStatus {
+  active
+  archived
+}
+
+model Category {
+  id        String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String        @map("tenant_id") @db.Uuid
+  name      String
+  sortOrder Int           @default(0) @map("sort_order")
+  status    CatalogStatus @default(active)
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenant    Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  products  Product[]
+
+  @@unique([tenantId, id])
+  @@map("categories")
+}
+
+model Product {
+  id          String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String                 @map("tenant_id") @db.Uuid
+  categoryId  String?                @map("category_id") @db.Uuid
+  name        String
+  sku         String
+  description String?
+  basePrice   BigInt                 @map("base_price") // minor units
+  imageKey    String?                @map("image_key") // media key, served by /media/:key
+  sortOrder   Int                    @default(0) @map("sort_order")
+  status      CatalogStatus          @default(active)
+  createdAt   DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenant      Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  category    Category?              @relation(fields: [tenantId, categoryId], references: [tenantId, id])
+  groups      ProductModifierGroup[]
+  outlets     ProductOutlet[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, sku])
+  @@index([tenantId, categoryId])
+  @@map("products")
+}
+
+/**
+ * Reusable option group: variants (required, pick 1) and add-ons (optional, pick n).
+ */
+model ModifierGroup {
+  id        String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String                 @map("tenant_id") @db.Uuid
+  name      String
+  minSelect Int                    @default(0) @map("min_select")
+  maxSelect Int                    @default(1) @map("max_select")
+  status    CatalogStatus          @default(active)
+  createdAt DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenant    Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  options   ModifierOption[]
+  products  ProductModifierGroup[]
+
+  @@unique([tenantId, id])
+  @@map("modifier_groups")
+}
+
+model ModifierOption {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String        @map("tenant_id") @db.Uuid
+  groupId     String        @map("group_id") @db.Uuid
+  name        String
+  priceDelta  BigInt        @default(0) @map("price_delta")
+  sortOrder   Int           @default(0) @map("sort_order")
+  isDefault   Boolean       @default(false) @map("is_default")
+  isAvailable Boolean       @default(true) @map("is_available")
+  status      CatalogStatus @default(active)
+  group       ModifierGroup @relation(fields: [tenantId, groupId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, id])
+  @@map("modifier_options")
+}
+
+model ProductModifierGroup {
+  tenantId  String        @map("tenant_id") @db.Uuid
+  productId String        @map("product_id") @db.Uuid
+  groupId   String        @map("group_id") @db.Uuid
+  sortOrder Int           @default(0) @map("sort_order")
+  product   Product       @relation(fields: [tenantId, productId], references: [tenantId, id], onDelete: Cascade)
+  group     ModifierGroup @relation(fields: [tenantId, groupId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([productId, groupId])
+  @@map("product_modifier_groups")
+}
+
+/**
+ * Per-outlet listing: price override, sold-out flag, hidden from this outlet. No row = listed at base price.
+ */
+model ProductOutlet {
+  tenantId      String   @map("tenant_id") @db.Uuid
+  productId     String   @map("product_id") @db.Uuid
+  outletId      String   @map("outlet_id") @db.Uuid
+  priceOverride BigInt?  @map("price_override")
+  isAvailable   Boolean  @default(true) @map("is_available")
+  isListed      Boolean  @default(true) @map("is_listed")
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  product       Product  @relation(fields: [tenantId, productId], references: [tenantId, id], onDelete: Cascade)
+  outlet        Outlet   @relation(fields: [tenantId, outletId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([productId, outletId])
+  @@map("product_outlets")
+}
+
+model Media {
+  key       String   @id // random, also the public file name
+  tenantId  String   @map("tenant_id") @db.Uuid
+  mime      String
+  bytes     Int
+  width     Int
+  height    Int
+  createdBy String   @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([tenantId])
+  @@map("media")
+}
+
+// ================================================================ Phase 2: sales
+
+enum OrderType {
+  dine_in
+  takeaway
+  delivery
+  pickup
+}
+
+enum OrderChannel {
+  pos
+  self_order
+}
+
+enum PaymentStatus {
+  unpaid
+  partially_paid
+  paid
+  failed
+  partially_refunded
+  refunded
+}
+
+enum FulfillmentStatus {
+  pending
+  preparing
+  ready
+  completed
+  cancelled
+}
+
+enum ItemStatus {
+  pending
+  preparing
+  ready
+  cancelled
+}
+
+enum ReservationStatus {
+  booked
+  seated
+  completed
+  cancelled
+  no_show
+}
+
+enum KitchenTrigger {
+  on_paid // bara's flow: the kitchen sees an order once it is fully paid
+  on_create // pay-later restaurants: the kitchen sees it immediately
+}
+
+enum PaymentMethod {
+  cash
+  qris
+  card
+  ewallet
+  va
+}
+
+enum PaymentRecordStatus {
+  pending
+  succeeded
+  failed
+  expired
+}
+
+/**
+ * Tax, service and order flow per outlet. Rates in basis points (1000 = 10%).
+ */
+model OutletSalesSettings {
+  tenantId           String         @map("tenant_id") @db.Uuid
+  outletId           String         @id @map("outlet_id") @db.Uuid
+  taxEnabled         Boolean        @default(true) @map("tax_enabled")
+  taxName            String         @default("PBJT") @map("tax_name")
+  taxRateBp          Int            @default(1000) @map("tax_rate_bp")
+  taxIncludesService Boolean        @default(true) @map("tax_includes_service")
+  serviceEnabled     Boolean        @default(true) @map("service_enabled")
+  serviceRateBp      Int            @default(500) @map("service_rate_bp")
+  serviceOrderTypes  OrderType[]    @default([dine_in]) @map("service_order_types")
+  kitchenTrigger     KitchenTrigger @default(on_paid) @map("kitchen_trigger")
+  /// Phase 4: when a sold item takes its ingredients out of stock
+  stockTrigger       StockTrigger   @default(on_paid) @map("stock_trigger")
+  receiptHeader      String?        @map("receipt_header")
+  receiptFooter      String?        @map("receipt_footer")
+  /// Phase 3b: customers order from a QR code and pay at the cashier
+  selfOrderEnabled   Boolean        @default(false) @map("self_order_enabled")
+  /// an unpaid self-order is cancelled after this many minutes
+  selfOrderExpiryMin Int            @default(15) @map("self_order_expiry_min")
+  /// the counter QR may also take takeaway orders
+  selfOrderTakeaway  Boolean        @default(true) @map("self_order_takeaway")
+  /// Phase 6: guests may pay a self-order from their phone through the business's payment gateway
+  selfOrderPayOnline Boolean        @default(false) @map("self_order_pay_online")
+  /// Phase 8: the till may take cash while offline and sync later
+  offlineCashEnabled Boolean        @default(true) @map("offline_cash_enabled")
+  /// offline sales older than this when they arrive are flagged as stale
+  offlineMaxHours    Int            @default(72) @map("offline_max_hours")
+  updatedAt          DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  outlet             Outlet         @relation(fields: [tenantId, outletId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, outletId])
+  @@map("outlet_sales_settings")
+}
+
+model OrderCounter {
+  tenantId     String   @map("tenant_id") @db.Uuid
+  outletId     String   @map("outlet_id") @db.Uuid
+  businessDate DateTime @map("business_date") @db.Date
+  lastNo       Int      @default(0) @map("last_no")
+
+  @@id([outletId, businessDate])
+  @@map("order_counters")
+}
+
+model Order {
+  id                 String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId           String            @map("tenant_id") @db.Uuid
+  outletId           String            @map("outlet_id") @db.Uuid
+  deviceId           String?           @map("device_id") @db.Uuid
+  channel            OrderChannel      @default(pos)
+  clientRef          String            @map("client_ref") @db.Uuid // idempotency: one order per client cart
+  businessDate       DateTime          @map("business_date") @db.Date
+  number             Int // per outlet per business day: shown as #0142
+  code               String // short unguessable lookup code (e.g. for a customer barcode)
+  type               OrderType
+  tableLabel         String?           @map("table_label")
+  tableId            String?           @map("table_id") @db.Uuid
+  tableSessionId     String?           @map("table_session_id") @db.Uuid
+  customerName       String?           @map("customer_name")
+  customerPhone      String?           @map("customer_phone")
+  /// Phase 6: member attached to the order (earns points when paid)
+  customerId         String?           @map("customer_id") @db.Uuid
+  note               String?
+  /// self-order: secret for the customer's status page (never the short code)
+  trackToken         String?           @unique @map("track_token")
+  /// self-order: cancelled automatically when still unpaid at this time
+  expiresAt          DateTime?         @map("expires_at") @db.Timestamptz(3)
+  selfOrderPointId   String?           @map("self_order_point_id") @db.Uuid
+  paymentStatus      PaymentStatus     @default(unpaid) @map("payment_status")
+  fulfillmentStatus  FulfillmentStatus @default(pending) @map("fulfillment_status")
+  sentToKitchenAt    DateTime?         @map("sent_to_kitchen_at") @db.Timestamptz(3)
+  gross              BigInt
+  itemDiscount       BigInt            @map("item_discount")
+  subtotal           BigInt
+  /// Phase 6: automatic promotions, voucher and loyalty reward (after subtotal, before the manual order discount)
+  promoDiscount      BigInt            @default(0) @map("promo_discount")
+  orderDiscountType  String?           @map("order_discount_type")
+  orderDiscountValue BigInt?           @map("order_discount_value")
+  orderDiscount      BigInt            @map("order_discount")
+  net                BigInt
+  service            BigInt
+  tax                BigInt
+  total              BigInt
+  paidTotal          BigInt            @default(0) @map("paid_total")
+  refundedTotal      BigInt            @default(0) @map("refunded_total")
+  pricing            Json // settings snapshot: rates and names applied
+  discountApprovedBy String?           @map("discount_approved_by") @db.Uuid
+  /// null only for self-orders placed by a customer
+  createdBy          String?           @map("created_by") @db.Uuid
+  completedAt        DateTime?         @map("completed_at") @db.Timestamptz(3)
+  cancelledAt        DateTime?         @map("cancelled_at") @db.Timestamptz(3)
+  cancelReason       String?           @map("cancel_reason")
+  cancelledBy        String?           @map("cancelled_by") @db.Uuid
+  /// Phase 8: a cash sale made while the till was offline: the receipt number the device printed
+  offlineRef         String?           @map("offline_ref")
+  /// when the device's queue delivered it (created_at stays the moment of the sale)
+  syncedAt           DateTime?         @map("synced_at") @db.Timestamptz(3)
+  /// what the server would have refused live (price changed, sold out, stale, ...): recorded, flagged for review
+  syncFlags          String[]          @default([]) @map("sync_flags")
+  syncInfo           Json?             @map("sync_info")
+  syncReviewedAt     DateTime?         @map("sync_reviewed_at") @db.Timestamptz(3)
+  syncReviewedBy     String?           @map("sync_reviewed_by") @db.Uuid
+  createdAt          DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenant             Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  outlet             Outlet            @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  items              OrderItem[]
+  payments           Payment[]
+  refunds            Refund[]
+  customer           Customer?         @relation(fields: [tenantId, customerId], references: [tenantId, id])
+  promotions         OrderPromotion[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, clientRef])
+  @@unique([outletId, businessDate, number])
+  @@unique([outletId, code])
+  @@index([tenantId, customerId, createdAt(sort: Desc)])
+  @@index([tenantId, outletId, createdAt(sort: Desc)])
+  @@index([expiresAt])
+  @@index([tableSessionId])
+  @@map("orders")
+}
+
+/**
+ * Everything needed to reprint or report the line later is copied here (snapshot).
+ */
+model OrderItem {
+  id              String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String     @map("tenant_id") @db.Uuid
+  orderId         String     @map("order_id") @db.Uuid
+  productId       String     @map("product_id") @db.Uuid
+  position        Int
+  name            String
+  sku             String
+  basePrice       BigInt     @map("base_price")
+  unitPrice       BigInt     @map("unit_price") // base + modifiers
+  qty             Int
+  modifiers       Json // [{groupId, groupName, optionId, name, priceDelta}]
+  note            String?
+  discountType    String?    @map("discount_type")
+  discountValue   BigInt?    @map("discount_value")
+  gross           BigInt
+  itemDiscount    BigInt     @map("item_discount")
+  /// Phase 6: share of promotions, voucher and reward
+  promoDiscount   BigInt     @default(0) @map("promo_discount")
+  orderDiscount   BigInt     @map("order_discount")
+  net             BigInt
+  service         BigInt
+  tax             BigInt
+  total           BigInt
+  stationId       String?    @map("station_id") @db.Uuid // routed at send-to-kitchen time
+  /// Phase 4: recipe in force when the order was taken, per one unit: [{itemId, name, unit, qty}]
+  recipe          Json?
+  recipeVersionId String?    @map("recipe_version_id") @db.Uuid
+  /// estimated cost of goods for the whole line when ordered (minor units)
+  costEstimate    BigInt?    @map("cost_estimate")
+  /// actual cost of goods from the stock ledger, set when the ingredients were taken out
+  cost            BigInt?
+  consumedAt      DateTime?  @map("consumed_at") @db.Timestamptz(3)
+  status          ItemStatus @default(pending)
+  startedAt       DateTime?  @map("started_at") @db.Timestamptz(3)
+  readyAt         DateTime?  @map("ready_at") @db.Timestamptz(3)
+  order           Order      @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, id])
+  @@index([orderId])
+  @@index([stationId, status])
+  @@map("order_items")
+}
+
+model Payment {
+  id             String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId       String              @map("tenant_id") @db.Uuid
+  orderId        String              @map("order_id") @db.Uuid
+  idempotencyKey String              @map("idempotency_key")
+  method         PaymentMethod
+  provider       String? // null for cash; adapter code for gateway payments
+  providerRef    String?             @map("provider_ref")
+  status         PaymentRecordStatus
+  amount         BigInt // applied to the order
+  tendered       BigInt? // cash handed over
+  change         BigInt? // cash returned
+  providerData   Json?               @map("provider_data") // e.g. QR string, expiry
+  /// null when the guest paid from their own phone (self-order online payment)
+  receivedBy     String?             @map("received_by") @db.Uuid
+  deviceId       String?             @map("device_id") @db.Uuid
+  paidAt         DateTime?           @map("paid_at") @db.Timestamptz(3)
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  order          Order               @relation(fields: [tenantId, orderId], references: [tenantId, id])
+  refunds        Refund[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, idempotencyKey])
+  @@unique([provider, providerRef])
+  @@index([orderId])
+  @@map("payments")
+}
+
+model Refund {
+  id             String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId       String        @map("tenant_id") @db.Uuid
+  orderId        String        @map("order_id") @db.Uuid
+  paymentId      String        @map("payment_id") @db.Uuid
+  idempotencyKey String        @map("idempotency_key")
+  amount         BigInt
+  method         PaymentMethod
+  reason         String
+  approvedBy     String        @map("approved_by") @db.Uuid
+  createdBy      String        @map("created_by") @db.Uuid
+  deviceId       String?       @map("device_id") @db.Uuid
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  order          Order         @relation(fields: [tenantId, orderId], references: [tenantId, id])
+  payment        Payment       @relation(fields: [tenantId, paymentId], references: [tenantId, id])
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([orderId])
+  @@map("refunds")
+}
+
+/**
+ * Written in the same transaction as the change; a worker (Phase 5) relays it to BullMQ.
+ */
+model OutboxEvent {
+  id          BigInt    @id @default(autoincrement())
+  tenantId    String    @map("tenant_id") @db.Uuid
+  type        String
+  aggregateId String    @map("aggregate_id") @db.Uuid
+  payload     Json
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(3)
+
+  @@index([publishedAt, id])
+  @@map("outbox_events")
+}
+
+/**
+ * Raw gateway callbacks, kept whether or not the signature was valid. Platform-level (system role only).
+ */
+/// One payment gateway per business. Credentials are AES-256-GCM encrypted by the API.
+model PaymentGateway {
+  id              String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String          @unique @map("tenant_id") @db.Uuid
+  provider        String // midtrans | xendit | mock
+  environment     String // sandbox | production
+  methods         PaymentMethod[]
+  credentialsEnc  String          @map("credentials_enc")
+  credentialsHint String          @map("credentials_hint")
+  enabled         Boolean         @default(true)
+  updatedBy       String          @map("updated_by") @db.Uuid
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenant          Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, id])
+  @@map("payment_gateways")
+}
+
+model PaymentWebhookEvent {
+  id             BigInt    @id @default(autoincrement())
+  provider       String
+  gatewayId      String?   @map("gateway_id") @db.Uuid
+  eventId        String?   @map("event_id")
+  signatureValid Boolean   @map("signature_valid")
+  payload        Json
+  outcome        String?
+  receivedAt     DateTime  @default(now()) @map("received_at") @db.Timestamptz(3)
+  processedAt    DateTime? @map("processed_at") @db.Timestamptz(3)
+
+  @@unique([provider, eventId])
+  @@map("payment_webhook_events")
+}
+
+// ================================================================ Phase 3: stations, tables, reservations
+
+/// A preparation station (Kitchen, Bar, ...) of one outlet. Items are routed by category.
+model Station {
+  id        String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String            @map("tenant_id") @db.Uuid
+  outletId  String            @map("outlet_id") @db.Uuid
+  name      String
+  kind      String // kitchen | bar | pastry | other (icon and default colour)
+  isDefault Boolean           @default(false) @map("is_default") // receives items of unrouted categories
+  sortOrder Int               @default(0) @map("sort_order")
+  status    CatalogStatus     @default(active)
+  createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  outlet    Outlet            @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  routes    StationCategory[]
+
+  @@unique([tenantId, id])
+  @@unique([outletId, name])
+  @@map("stations")
+}
+
+model StationCategory {
+  tenantId   String  @map("tenant_id") @db.Uuid
+  outletId   String  @map("outlet_id") @db.Uuid
+  stationId  String  @map("station_id") @db.Uuid
+  categoryId String  @map("category_id") @db.Uuid
+  station    Station @relation(fields: [tenantId, stationId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([stationId, categoryId])
+  @@unique([outletId, categoryId]) // a category goes to one station per outlet
+  @@map("station_categories")
+}
+
+model DiningArea {
+  id        String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String        @map("tenant_id") @db.Uuid
+  outletId  String        @map("outlet_id") @db.Uuid
+  name      String
+  sortOrder Int           @default(0) @map("sort_order")
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  outlet    Outlet        @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  tables    DiningTable[]
+
+  @@unique([tenantId, id])
+  @@unique([outletId, name])
+  @@map("dining_areas")
+}
+
+/// A table on the floor plan. Position and size are in grid units of the area canvas.
+model DiningTable {
+  id        String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String         @map("tenant_id") @db.Uuid
+  outletId  String         @map("outlet_id") @db.Uuid
+  areaId    String         @map("area_id") @db.Uuid
+  label     String
+  seats     Int            @default(4)
+  shape     String         @default("square") // square | round | rect
+  x         Int            @default(0)
+  y         Int            @default(0)
+  w         Int            @default(2)
+  h         Int            @default(2)
+  status    CatalogStatus  @default(active)
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  outlet    Outlet         @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  area      DiningArea     @relation(fields: [tenantId, areaId], references: [tenantId, id])
+  sessions  TableSession[]
+
+  @@unique([tenantId, id])
+  @@unique([outletId, label])
+  @@map("dining_tables")
+}
+
+/// Guests seated at a table, from opening to closing. At most one open session per table
+/// (partial unique index in SQL): two devices opening the same table at once cannot both win.
+model TableSession {
+  id         String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String      @map("tenant_id") @db.Uuid
+  outletId   String      @map("outlet_id") @db.Uuid
+  tableId    String      @map("table_id") @db.Uuid
+  guestCount Int         @default(1) @map("guest_count")
+  note       String?
+  openedBy   String      @map("opened_by") @db.Uuid
+  openedAt   DateTime    @default(now()) @map("opened_at") @db.Timestamptz(3)
+  closedAt   DateTime?   @map("closed_at") @db.Timestamptz(3)
+  closedBy   String?     @map("closed_by") @db.Uuid
+  mergedInto String?     @map("merged_into") @db.Uuid
+  table      DiningTable @relation(fields: [tenantId, tableId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([outletId, closedAt])
+  @@map("table_sessions")
+}
+
+model Reservation {
+  id           String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String            @map("tenant_id") @db.Uuid
+  outletId     String            @map("outlet_id") @db.Uuid
+  tableId      String?           @map("table_id") @db.Uuid
+  customerName String            @map("customer_name")
+  phone        String?
+  partySize    Int               @map("party_size")
+  startsAt     DateTime          @map("starts_at") @db.Timestamptz(3)
+  endsAt       DateTime          @map("ends_at") @db.Timestamptz(3)
+  status       ReservationStatus @default(booked)
+  note         String?
+  sessionId    String?           @map("session_id") @db.Uuid
+  createdBy    String            @map("created_by") @db.Uuid
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@index([outletId, startsAt])
+  @@map("reservations")
+}
+
+/// A QR code customers scan to order: one per table, plus one counter code per outlet. Rotating a
+/// code revokes the old token so printed codes that walked away stop working.
+model SelfOrderPoint {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  outletId  String    @map("outlet_id") @db.Uuid
+  tableId   String?   @map("table_id") @db.Uuid
+  token     String    @unique
+  createdBy String?   @map("created_by") @db.Uuid
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@index([outletId])
+  @@map("self_order_points")
+}
+
+// ================================================================ Phase 4: stock, recipes, cost of goods
+
+enum StockTrigger {
+  on_paid // coffee stand without a kitchen display: ingredients leave when the order is paid
+  on_prepare // kitchens with a KDS: when an item is started (or the order is completed)
+}
+
+enum BaseUnit {
+  g
+  ml
+  pcs
+}
+
+enum StockItemKind {
+  ingredient
+  packaging
+  other
+}
+
+enum StockLocationKind {
+  outlet
+  warehouse
+}
+
+/// The nine ways stock moves. Every change to a balance is one of these rows; balances are only a cache.
+enum StockMoveKind {
+  opening
+  receipt
+  sale
+  waste
+  transfer_out
+  transfer_in
+  count
+  adjustment
+  purchase_return
+}
+
+enum StockTransferStatus {
+  requested
+  approved
+  sent
+  received
+  cancelled
+}
+
+enum StockCountStatus {
+  open
+  posted
+  cancelled
+}
+
+enum WasteReason {
+  expired
+  damaged
+  spilled
+  prep_error
+  returned // a refunded order whose items were already made
+  voided // an order cancelled after its items were made
+  transfer_loss
+  other
+}
+
+/// Where stock sits: every outlet has one (created with the outlet), plus optional central warehouses.
+model StockLocation {
+  id        String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String            @map("tenant_id") @db.Uuid
+  outletId  String?           @unique @map("outlet_id") @db.Uuid
+  name      String
+  kind      StockLocationKind
+  status    CatalogStatus     @default(active)
+  createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@map("stock_locations")
+}
+
+/// Raw material or packaging. Quantities are kept in the base unit (g, ml, pcs).
+model InventoryItem {
+  id           String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String              @map("tenant_id") @db.Uuid
+  name         String
+  sku          String
+  kind         StockItemKind       @default(ingredient)
+  baseUnit     BaseUnit            @map("base_unit")
+  /// planning cost per base unit, used until the first receipt sets a real average
+  standardCost Decimal             @default(0) @map("standard_cost") @db.Decimal(18, 4)
+  trackBatches Boolean             @default(false) @map("track_batches")
+  note         String?
+  status       CatalogStatus       @default(active)
+  createdAt    DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  units        InventoryItemUnit[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, sku])
+  @@map("inventory_items")
+}
+
+/// Purchase or counting units of one item, e.g. "pack 1 kg" = 1000 g, "karton" = 12 pcs.
+model InventoryItemUnit {
+  id       String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId String        @map("tenant_id") @db.Uuid
+  itemId   String        @map("item_id") @db.Uuid
+  name     String
+  factor   Decimal       @db.Decimal(18, 3) // base units in one of this unit
+  item     InventoryItem @relation(fields: [tenantId, itemId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([itemId, name])
+  @@map("inventory_item_units")
+}
+
+/// Cache of the ledger per location and item. Recomputable from stock_movements.
+model StockBalance {
+  tenantId   String   @map("tenant_id") @db.Uuid
+  locationId String   @map("location_id") @db.Uuid
+  itemId     String   @map("item_id") @db.Uuid
+  qty        Decimal  @default(0) @db.Decimal(18, 3)
+  /// moving average cost per base unit (minor units)
+  avgCost    Decimal  @default(0) @map("avg_cost") @db.Decimal(18, 4)
+  updatedAt  DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@id([locationId, itemId])
+  @@index([tenantId, itemId])
+  @@map("stock_balances")
+}
+
+/// The stock ledger. A source (order item, receipt, transfer, count...) moves an item at a location at most once.
+model StockMovement {
+  id         BigInt        @id @default(autoincrement())
+  tenantId   String        @map("tenant_id") @db.Uuid
+  locationId String        @map("location_id") @db.Uuid
+  itemId     String        @map("item_id") @db.Uuid
+  kind       StockMoveKind
+  qty        Decimal       @db.Decimal(18, 3) // signed: + in, - out
+  unitCost   Decimal       @map("unit_cost") @db.Decimal(18, 4)
+  value      BigInt // signed, minor units
+  qtyAfter   Decimal       @map("qty_after") @db.Decimal(18, 3)
+  sourceType String        @map("source_type")
+  sourceId   String        @map("source_id") @db.Uuid
+  sourceLine Int           @default(0) @map("source_line")
+  /// batches the quantity came from or went to: [{batchId, qty}]
+  batches    Json?
+  note       String?
+  /// the balance went below zero (accepted, shown for follow-up)
+  negative   Boolean       @default(false)
+  createdBy  String?       @map("created_by") @db.Uuid
+  createdAt  DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, sourceType, sourceId, sourceLine, locationId, itemId, kind])
+  @@index([tenantId, locationId, itemId, id(sort: Desc)])
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("stock_movements")
+}
+
+/// A received lot with its expiry. Sales and waste take from the batch that expires first.
+model StockBatch {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  locationId   String    @map("location_id") @db.Uuid
+  itemId       String    @map("item_id") @db.Uuid
+  code         String
+  expiresOn    DateTime? @map("expires_on") @db.Date
+  qtyReceived  Decimal   @map("qty_received") @db.Decimal(18, 3)
+  qtyRemaining Decimal   @map("qty_remaining") @db.Decimal(18, 3)
+  unitCost     Decimal   @map("unit_cost") @db.Decimal(18, 4)
+  sourceType   String    @map("source_type")
+  sourceId     String    @map("source_id") @db.Uuid
+  receivedAt   DateTime  @default(now()) @map("received_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@index([locationId, itemId, expiresOn])
+  @@map("stock_batches")
+}
+
+/// Goods coming in without a purchase order (Phase 5 links purchase orders here), or opening stock.
+model GoodsReceipt {
+  id              String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String             @map("tenant_id") @db.Uuid
+  locationId      String             @map("location_id") @db.Uuid
+  clientRef       String             @map("client_ref") @db.Uuid
+  kind            StockMoveKind // receipt or opening
+  supplierName    String?            @map("supplier_name")
+  reference       String?
+  note            String?
+  total           BigInt
+  /// Phase 5: who delivered, against which purchase order, and how it is paid
+  supplierId      String?            @map("supplier_id") @db.Uuid
+  purchaseOrderId String?            @map("purchase_order_id") @db.Uuid
+  payment         PurchasePayment    @default(cash)
+  /// cash or bank account paid from (payment cash/bank); null = the default for that payment
+  payAccountId    String?            @map("pay_account_id") @db.Uuid
+  dueOn           DateTime?          @map("due_on") @db.Date
+  createdBy       String             @map("created_by") @db.Uuid
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  lines           GoodsReceiptLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, clientRef])
+  @@index([tenantId, locationId, createdAt(sort: Desc)])
+  @@map("goods_receipts")
+}
+
+model GoodsReceiptLine {
+  id        String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String       @map("tenant_id") @db.Uuid
+  receiptId String       @map("receipt_id") @db.Uuid
+  position  Int
+  itemId    String       @map("item_id") @db.Uuid
+  unitName  String       @map("unit_name") // as entered, e.g. "pack 1 kg"
+  unitQty   Decimal      @map("unit_qty") @db.Decimal(18, 3)
+  qty       Decimal      @db.Decimal(18, 3) // base units
+  unitCost  Decimal      @map("unit_cost") @db.Decimal(18, 4) // per base unit
+  value     BigInt
+  batchCode String?      @map("batch_code")
+  expiresOn DateTime?    @map("expires_on") @db.Date
+  /// Phase 5: the purchase order line this delivers
+  poLineId  String?      @map("po_line_id") @db.Uuid
+  receipt   GoodsReceipt @relation(fields: [tenantId, receiptId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([receiptId, position])
+  @@map("goods_receipt_lines")
+}
+
+model WasteRecord {
+  id         String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String      @map("tenant_id") @db.Uuid
+  locationId String      @map("location_id") @db.Uuid
+  itemId     String      @map("item_id") @db.Uuid
+  qty        Decimal     @db.Decimal(18, 3) // base units, positive
+  value      BigInt // positive, minor units
+  reason     WasteReason
+  note       String?
+  /// manual entries move stock themselves; order and transfer entries only explain stock that already left
+  sourceType String      @map("source_type")
+  sourceId   String?     @map("source_id") @db.Uuid
+  clientRef  String?     @map("client_ref") @db.Uuid
+  createdBy  String?     @map("created_by") @db.Uuid
+  createdAt  DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, locationId, createdAt(sort: Desc)])
+  @@index([sourceId])
+  @@map("waste_records")
+}
+
+model StockTransfer {
+  id             String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId       String              @map("tenant_id") @db.Uuid
+  number         Int
+  fromLocationId String              @map("from_location_id") @db.Uuid
+  toLocationId   String              @map("to_location_id") @db.Uuid
+  status         StockTransferStatus @default(requested)
+  note           String?
+  requestedBy    String              @map("requested_by") @db.Uuid
+  requestedAt    DateTime            @default(now()) @map("requested_at") @db.Timestamptz(3)
+  approvedBy     String?             @map("approved_by") @db.Uuid
+  approvedAt     DateTime?           @map("approved_at") @db.Timestamptz(3)
+  sentBy         String?             @map("sent_by") @db.Uuid
+  sentAt         DateTime?           @map("sent_at") @db.Timestamptz(3)
+  receivedBy     String?             @map("received_by") @db.Uuid
+  receivedAt     DateTime?           @map("received_at") @db.Timestamptz(3)
+  cancelledBy    String?             @map("cancelled_by") @db.Uuid
+  cancelledAt    DateTime?           @map("cancelled_at") @db.Timestamptz(3)
+  cancelReason   String?             @map("cancel_reason")
+  updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lines          StockTransferLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, number])
+  @@index([tenantId, status])
+  @@map("stock_transfers")
+}
+
+model StockTransferLine {
+  id           String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String        @map("tenant_id") @db.Uuid
+  transferId   String        @map("transfer_id") @db.Uuid
+  position     Int
+  itemId       String        @map("item_id") @db.Uuid
+  qtyRequested Decimal       @map("qty_requested") @db.Decimal(18, 3)
+  qtySent      Decimal?      @map("qty_sent") @db.Decimal(18, 3)
+  qtyReceived  Decimal?      @map("qty_received") @db.Decimal(18, 3)
+  unitCost     Decimal?      @map("unit_cost") @db.Decimal(18, 4)
+  /// batches taken at the source when sent: [{batchId, code, expiresOn, qty}]
+  batches      Json?
+  transfer     StockTransfer @relation(fields: [tenantId, transferId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([transferId, position])
+  @@map("stock_transfer_lines")
+}
+
+/// Stock take. The expected quantity is captured when a line is counted, so sales during the count do not skew it.
+model StockCount {
+  id            String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String           @map("tenant_id") @db.Uuid
+  number        Int
+  locationId    String           @map("location_id") @db.Uuid
+  status        StockCountStatus @default(open)
+  note          String?
+  createdBy     String           @map("created_by") @db.Uuid
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  postedBy      String?          @map("posted_by") @db.Uuid
+  postedAt      DateTime?        @map("posted_at") @db.Timestamptz(3)
+  varianceValue BigInt?          @map("variance_value")
+  updatedAt     DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lines         StockCountLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, number])
+  @@index([tenantId, locationId, createdAt(sort: Desc)])
+  @@map("stock_counts")
+}
+
+model StockCountLine {
+  id          String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String     @map("tenant_id") @db.Uuid
+  countId     String     @map("count_id") @db.Uuid
+  itemId      String     @map("item_id") @db.Uuid
+  expectedQty Decimal?   @map("expected_qty") @db.Decimal(18, 3)
+  countedQty  Decimal?   @map("counted_qty") @db.Decimal(18, 3)
+  countedBy   String?    @map("counted_by") @db.Uuid
+  countedAt   DateTime?  @map("counted_at") @db.Timestamptz(3)
+  unitCost    Decimal?   @map("unit_cost") @db.Decimal(18, 4)
+  count       StockCount @relation(fields: [tenantId, countId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([countId, itemId])
+  @@map("stock_count_lines")
+}
+
+/// Restock rule per location: below the reorder point, suggest ordering up to the par level.
+model ReorderRule {
+  tenantId     String   @map("tenant_id") @db.Uuid
+  locationId   String   @map("location_id") @db.Uuid
+  itemId       String   @map("item_id") @db.Uuid
+  reorderPoint Decimal  @map("reorder_point") @db.Decimal(18, 3)
+  parLevel     Decimal  @map("par_level") @db.Decimal(18, 3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@id([locationId, itemId])
+  @@map("reorder_rules")
+}
+
+/// A recipe version for a product (its base) or for a modifier option (added whenever that option is chosen).
+/// The version in force when an order is taken is copied onto the order line.
+model RecipeVersion {
+  id            String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String       @map("tenant_id") @db.Uuid
+  productId     String?      @map("product_id") @db.Uuid
+  optionId      String?      @map("option_id") @db.Uuid
+  version       Int
+  effectiveFrom DateTime     @map("effective_from") @db.Timestamptz(3)
+  note          String?
+  createdBy     String       @map("created_by") @db.Uuid
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  lines         RecipeLine[]
+
+  @@unique([tenantId, id])
+  @@index([productId, effectiveFrom(sort: Desc)])
+  @@index([optionId, effectiveFrom(sort: Desc)])
+  @@map("recipe_versions")
+}
+
+model RecipeLine {
+  id         String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String        @map("tenant_id") @db.Uuid
+  versionId  String        @map("version_id") @db.Uuid
+  position   Int
+  itemId     String        @map("item_id") @db.Uuid
+  qty        Decimal       @db.Decimal(18, 3) // base units per one product
+  /// all must hold: [{optionId, selected}], e.g. "oat milk not chosen"
+  conditions Json          @default("[]")
+  /// empty = every order type; e.g. cups and lids for takeaway only
+  orderTypes OrderType[]   @default([]) @map("order_types")
+  version    RecipeVersion @relation(fields: [tenantId, versionId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([versionId, position])
+  @@map("recipe_lines")
+}
+
+// ================================================================ Phase 5: purchasing and finance
+
+enum PurchaseOrderStatus {
+  draft
+  submitted // waiting for approval
+  approved
+  partially_received
+  received
+  closed // closed with goods still outstanding (the rest will not come)
+  cancelled
+}
+
+/// How goods or an expense are paid: from a cash or bank account now, or on credit (a supplier bill).
+enum PurchasePayment {
+  cash
+  bank
+  payable
+}
+
+enum SupplierBillStatus {
+  open
+  partially_paid
+  paid
+  void
+}
+
+enum AccountType {
+  asset
+  liability
+  equity
+  revenue
+  cogs
+  expense
+  other_income
+  other_expense
+}
+
+/// A purchase return is settled as a credit on the supplier's bills or as money back.
+enum ReturnSettlement {
+  credit
+  cash
+  bank
+}
+
+/// Running numbers per business: po, bill, pay, ret, exp, je.
+model DocCounter {
+  tenantId String @map("tenant_id") @db.Uuid
+  kind     String
+  lastNo   Int    @default(0) @map("last_no")
+
+  @@id([tenantId, kind])
+  @@map("doc_counters")
+}
+
+model Supplier {
+  id               String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String        @map("tenant_id") @db.Uuid
+  name             String
+  contactName      String?       @map("contact_name")
+  phone            String?
+  email            String?
+  address          String?
+  /// default credit term: a bill is due this many days after the goods arrive
+  paymentTermsDays Int           @default(0) @map("payment_terms_days")
+  taxId            String?       @map("tax_id")
+  bankAccount      String?       @map("bank_account")
+  note             String?
+  status           CatalogStatus @default(active)
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, name])
+  @@map("suppliers")
+}
+
+/// What a supplier sells: their code, the purchase unit, and the last price paid (history = receipt lines).
+model SupplierItem {
+  tenantId    String    @map("tenant_id") @db.Uuid
+  supplierId  String    @map("supplier_id") @db.Uuid
+  itemId      String    @map("item_id") @db.Uuid
+  supplierSku String?   @map("supplier_sku")
+  unitName    String    @map("unit_name")
+  unitFactor  Decimal   @map("unit_factor") @db.Decimal(18, 3) // base units in one purchase unit
+  lastPrice   BigInt?   @map("last_price") // per purchase unit
+  lastPriceAt DateTime? @map("last_price_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@id([supplierId, itemId])
+  @@index([tenantId, itemId])
+  @@map("supplier_items")
+}
+
+/// A purchase order never moves stock; goods receipts against it do (possibly in several deliveries).
+model PurchaseOrder {
+  id          String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String              @map("tenant_id") @db.Uuid
+  number      Int
+  supplierId  String              @map("supplier_id") @db.Uuid
+  locationId  String              @map("location_id") @db.Uuid
+  status      PurchaseOrderStatus @default(draft)
+  expectedOn  DateTime?           @map("expected_on") @db.Date
+  note        String?
+  total       BigInt              @default(0)
+  createdBy   String              @map("created_by") @db.Uuid
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  submittedBy String?             @map("submitted_by") @db.Uuid
+  submittedAt DateTime?           @map("submitted_at") @db.Timestamptz(3)
+  approvedBy  String?             @map("approved_by") @db.Uuid
+  approvedAt  DateTime?           @map("approved_at") @db.Timestamptz(3)
+  closedBy    String?             @map("closed_by") @db.Uuid
+  closedAt    DateTime?           @map("closed_at") @db.Timestamptz(3)
+  closeReason String?             @map("close_reason")
+  updatedAt   DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lines       PurchaseOrderLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, number])
+  @@index([tenantId, status])
+  @@index([tenantId, supplierId])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderLine {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String        @map("tenant_id") @db.Uuid
+  orderId     String        @map("purchase_order_id") @db.Uuid
+  position    Int
+  itemId      String        @map("item_id") @db.Uuid
+  unitName    String        @map("unit_name")
+  unitFactor  Decimal       @map("unit_factor") @db.Decimal(18, 3) // base units in one purchase unit
+  unitQty     Decimal       @map("unit_qty") @db.Decimal(18, 3) // ordered, in purchase units
+  unitPrice   BigInt        @map("unit_price") // per purchase unit
+  value       BigInt
+  receivedQty Decimal       @default(0) @map("received_qty") @db.Decimal(18, 3) // in purchase units
+  order       PurchaseOrder @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([orderId, position])
+  @@map("purchase_order_lines")
+}
+
+/// Accounts payable: one bill per credit receipt or credit expense; paid in one or more payments.
+model SupplierBill {
+  id         String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String             @map("tenant_id") @db.Uuid
+  number     Int
+  supplierId String             @map("supplier_id") @db.Uuid
+  sourceType String             @map("source_type") // receipt | expense
+  sourceId   String             @map("source_id") @db.Uuid
+  reference  String? // the supplier's invoice number
+  issuedOn   DateTime           @map("issued_on") @db.Date
+  dueOn      DateTime           @map("due_on") @db.Date
+  total      BigInt
+  paid       BigInt             @default(0)
+  credited   BigInt             @default(0) // purchase returns settled against this bill
+  status     SupplierBillStatus @default(open)
+  note       String?
+  createdBy  String             @map("created_by") @db.Uuid
+  createdAt  DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, number])
+  @@unique([tenantId, sourceType, sourceId])
+  @@index([tenantId, status, dueOn])
+  @@index([tenantId, supplierId])
+  @@map("supplier_bills")
+}
+
+model SupplierPayment {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  number     Int
+  clientRef  String   @map("client_ref") @db.Uuid
+  billId     String   @map("bill_id") @db.Uuid
+  supplierId String   @map("supplier_id") @db.Uuid
+  paidOn     DateTime @map("paid_on") @db.Date
+  amount     BigInt
+  accountId  String   @map("account_id") @db.Uuid
+  reference  String?
+  note       String?
+  journalId  String   @map("journal_id") @db.Uuid
+  createdBy  String   @map("created_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, number])
+  @@unique([tenantId, clientRef])
+  @@index([billId])
+  @@map("supplier_payments")
+}
+
+/// Goods sent back to a supplier: stock leaves at its average cost; the supplier credits or refunds the agreed amount.
+model PurchaseReturn {
+  id         String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String               @map("tenant_id") @db.Uuid
+  number     Int
+  clientRef  String               @map("client_ref") @db.Uuid
+  supplierId String               @map("supplier_id") @db.Uuid
+  locationId String               @map("location_id") @db.Uuid
+  receiptId  String?              @map("receipt_id") @db.Uuid
+  billId     String?              @map("bill_id") @db.Uuid
+  settlement ReturnSettlement
+  accountId  String?              @map("account_id") @db.Uuid // cash/bank refund lands here
+  total      BigInt
+  stockValue BigInt               @default(0) @map("stock_value")
+  reason     String
+  note       String?
+  createdBy  String               @map("created_by") @db.Uuid
+  createdAt  DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  lines      PurchaseReturnLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, number])
+  @@unique([tenantId, clientRef])
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("purchase_returns")
+}
+
+model PurchaseReturnLine {
+  id        String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String         @map("tenant_id") @db.Uuid
+  returnId  String         @map("return_id") @db.Uuid
+  position  Int
+  itemId    String         @map("item_id") @db.Uuid
+  unitName  String         @map("unit_name")
+  unitQty   Decimal        @map("unit_qty") @db.Decimal(18, 3)
+  qty       Decimal        @db.Decimal(18, 3) // base units
+  unitPrice BigInt         @map("unit_price") // agreed credit per entered unit
+  value     BigInt
+  ret       PurchaseReturn @relation(fields: [tenantId, returnId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([returnId, position])
+  @@map("purchase_return_lines")
+}
+
+/// Chart of accounts. System accounts (system_key) are what automatic journals post to.
+model Account {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String        @map("tenant_id") @db.Uuid
+  code        String
+  name        String
+  type        AccountType
+  systemKey   String?       @map("system_key")
+  /// cash, bank and gateway balances: listed under Kas & bank and in the cash flow statement
+  isCash      Boolean       @default(false) @map("is_cash")
+  description String?
+  status      CatalogStatus @default(active)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@unique([tenantId, systemKey])
+  @@map("accounts")
+}
+
+/// General journal. Rows are never updated or deleted: a mistake is corrected by a reversing entry.
+model JournalEntry {
+  id           String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String        @map("tenant_id") @db.Uuid
+  number       Int
+  entryDate    DateTime      @map("entry_date") @db.Date
+  /// the date of the event when it fell in a closed period and was posted on the first open day
+  originalDate DateTime?     @map("original_date") @db.Date
+  description  String
+  /// order | refund | stock | waste | supplier_payment | expense | expense_void | cash_transfer | manual | reversal
+  sourceType   String        @map("source_type")
+  sourceKey    String        @map("source_key")
+  sourceId     String?       @map("source_id")
+  reversalOf   String?       @unique @map("reversal_of") @db.Uuid
+  createdBy    String?       @map("created_by") @db.Uuid
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  lines        JournalLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, number])
+  @@unique([tenantId, sourceType, sourceKey])
+  @@index([tenantId, entryDate])
+  @@map("journal_entries")
+}
+
+model JournalLine {
+  id        BigInt       @id @default(autoincrement())
+  tenantId  String       @map("tenant_id") @db.Uuid
+  entryId   String       @map("entry_id") @db.Uuid
+  position  Int
+  accountId String       @map("account_id") @db.Uuid
+  outletId  String?      @map("outlet_id") @db.Uuid
+  debit     BigInt       @default(0)
+  credit    BigInt       @default(0)
+  memo      String?
+  entry     JournalEntry @relation(fields: [tenantId, entryId], references: [tenantId, id])
+
+  @@unique([entryId, position])
+  @@index([tenantId, accountId])
+  @@map("journal_lines")
+}
+
+/// Operating costs and petty cash: rent, salaries, utilities... Each posts one journal; a void posts its reversal.
+model Expense {
+  id            String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String          @map("tenant_id") @db.Uuid
+  number        Int
+  clientRef     String          @map("client_ref") @db.Uuid
+  outletId      String?         @map("outlet_id") @db.Uuid
+  accountId     String          @map("account_id") @db.Uuid
+  spentOn       DateTime        @map("spent_on") @db.Date
+  amount        BigInt
+  description   String
+  payment       PurchasePayment
+  payAccountId  String?         @map("pay_account_id") @db.Uuid
+  supplierId    String?         @map("supplier_id") @db.Uuid
+  dueOn         DateTime?       @map("due_on") @db.Date
+  reference     String?
+  journalId     String          @map("journal_id") @db.Uuid
+  voidedAt      DateTime?       @map("voided_at") @db.Timestamptz(3)
+  voidedBy      String?         @map("voided_by") @db.Uuid
+  voidReason    String?         @map("void_reason")
+  voidJournalId String?         @map("void_journal_id") @db.Uuid
+  createdBy     String          @map("created_by") @db.Uuid
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, number])
+  @@unique([tenantId, clientRef])
+  @@index([tenantId, spentOn(sort: Desc)])
+  @@map("expenses")
+}
+
+model FinanceSettings {
+  tenantId      String    @id @map("tenant_id") @db.Uuid
+  /// books are closed up to and including this date: no journal may be dated on or before it
+  closedThrough DateTime? @map("closed_through") @db.Date
+  closedBy      String?   @map("closed_by") @db.Uuid
+  closedAt      DateTime? @map("closed_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("finance_settings")
+}
+
+/// Work for the journal poster, filled by database triggers on stock movements, paid orders, refunds and
+/// order/transfer waste, so no code path can forget to post. Rows are deleted in the transaction that posts them.
+model FinanceQueue {
+  id         BigInt   @id @default(autoincrement())
+  tenantId   String   @map("tenant_id") @db.Uuid
+  sourceType String   @map("source_type") // stock_movement | order | refund | waste
+  sourceKey  String   @map("source_key")
+  attempts   Int      @default(0)
+  lastError  String?  @map("last_error")
+  nextAt     DateTime @default(now()) @map("next_at") @db.Timestamptz(3)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, sourceType, sourceKey])
+  @@index([tenantId, nextAt, id])
+  @@map("finance_queue")
+}
+
+// ================================================================ Phase 6: customers, loyalty, promotions, reviews
+
+enum CustomerStatus {
+  active
+  archived
+  erased
+}
+
+enum ConsentPurpose {
+  membership
+  marketing
+}
+
+enum CustomerSource {
+  pos
+  self_order
+  back_office
+}
+
+enum LoyaltyKind {
+  earn
+  redeem
+  redeem_reversal
+  clawback
+  adjust
+  expire
+  referral
+}
+
+enum RewardKind {
+  amount
+  free_item
+}
+
+enum PromoKind {
+  order_percent
+  order_amount
+  item_percent
+  item_amount
+  buy_x_get_y
+}
+
+enum PromoStatus {
+  active
+  paused
+  archived
+}
+
+enum RedemptionStatus {
+  applied
+  released
+}
+
+enum ReferralStatus {
+  pending
+  qualified
+}
+
+/// One per business. Points are whole numbers; balances live on customers and only change through loyalty_ledger.
+model LoyaltySettings {
+  tenantId        String   @id @map("tenant_id") @db.Uuid
+  enabled         Boolean  @default(false)
+  /// one point for every this many minor units of net spend (after discounts, before tax and service)
+  earnPer         BigInt   @default(10000) @map("earn_per")
+  /// points lapse when a member has had no points activity for this many months (null: never)
+  expiryMonths    Int?     @default(12) @map("expiry_months")
+  referralEnabled Boolean  @default(false) @map("referral_enabled")
+  referrerBonus   Int      @default(0) @map("referrer_bonus")
+  refereeBonus    Int      @default(0) @map("referee_bonus")
+  updatedBy       String?  @map("updated_by") @db.Uuid
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("loyalty_settings")
+}
+
+model MembershipTier {
+  id               String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String        @map("tenant_id") @db.Uuid
+  name             String
+  /// spend in the last 365 days needed to reach the tier
+  minSpend         BigInt        @map("min_spend")
+  /// points multiplier in basis points: 10000 = 1×, 15000 = 1.5×
+  earnMultiplierBp Int           @default(10000) @map("earn_multiplier_bp")
+  perks            String?
+  color            String?
+  status           CatalogStatus @default(active)
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  customers        Customer[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, name])
+  @@map("membership_tiers")
+}
+
+model Customer {
+  id             String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId       String            @map("tenant_id") @db.Uuid
+  /// +62… ; null once the customer's data was erased
+  phone          String?
+  name           String
+  email          String?
+  birthDate      DateTime?         @map("birth_date") @db.Date
+  note           String?
+  homeOutletId   String?           @map("home_outlet_id") @db.Uuid
+  tierId         String?           @map("tier_id") @db.Uuid
+  /// cache of the ledger, kept by a trigger on loyalty_ledger; never negative
+  pointsBalance  Int               @default(0) @map("points_balance")
+  lifetimePoints Int               @default(0) @map("lifetime_points")
+  /// net spend of paid orders minus refunds (minor units)
+  totalSpend     BigInt            @default(0) @map("total_spend")
+  visitCount     Int               @default(0) @map("visit_count")
+  firstVisitAt   DateTime?         @map("first_visit_at") @db.Timestamptz(3)
+  lastVisitAt    DateTime?         @map("last_visit_at") @db.Timestamptz(3)
+  /// last points movement; points lapse after LoyaltySettings.expiryMonths without one
+  lastPointsAt   DateTime?         @map("last_points_at") @db.Timestamptz(3)
+  referralCode   String            @map("referral_code")
+  referredById   String?           @map("referred_by_id") @db.Uuid
+  marketingOptIn Boolean           @default(false) @map("marketing_opt_in")
+  status         CustomerStatus    @default(active)
+  source         CustomerSource
+  erasedAt       DateTime?         @map("erased_at") @db.Timestamptz(3)
+  createdBy      String?           @map("created_by") @db.Uuid
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tier           MembershipTier?   @relation(fields: [tenantId, tierId], references: [tenantId, id])
+  orders         Order[]
+  ledger         LoyaltyEntry[]
+  consents       CustomerConsent[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, phone])
+  @@unique([tenantId, referralCode])
+  @@index([tenantId, name])
+  @@index([tenantId, lastVisitAt])
+  @@map("customers")
+}
+
+/// Append-only history of what the customer agreed to, when and where (UU PDP).
+model CustomerConsent {
+  id         BigInt         @id @default(autoincrement())
+  tenantId   String         @map("tenant_id") @db.Uuid
+  customerId String         @map("customer_id") @db.Uuid
+  purpose    ConsentPurpose
+  granted    Boolean
+  source     CustomerSource
+  recordedBy String?        @map("recorded_by") @db.Uuid
+  outletId   String?        @map("outlet_id") @db.Uuid
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  customer   Customer       @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Cascade)
+
+  @@index([customerId, createdAt])
+  @@map("customer_consents")
+}
+
+/// Append-only. A trigger fills balance_after and moves customers.points_balance in the same statement.
+model LoyaltyEntry {
+  id           BigInt      @id @default(autoincrement())
+  tenantId     String      @map("tenant_id") @db.Uuid
+  customerId   String      @map("customer_id") @db.Uuid
+  kind         LoyaltyKind
+  /// signed: + earned/returned, − redeemed/expired/taken back
+  points       Int
+  balanceAfter Int         @default(0) @map("balance_after")
+  orderId      String?     @map("order_id") @db.Uuid
+  refundId     String?     @map("refund_id") @db.Uuid
+  rewardId     String?     @map("reward_id") @db.Uuid
+  note         String?
+  createdBy    String?     @map("created_by") @db.Uuid
+  createdAt    DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  customer     Customer    @relation(fields: [tenantId, customerId], references: [tenantId, id])
+
+  @@index([customerId, id])
+  @@index([orderId])
+  @@map("loyalty_ledger")
+}
+
+model Reward {
+  id         String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String        @map("tenant_id") @db.Uuid
+  name       String
+  kind       RewardKind
+  pointsCost Int           @map("points_cost")
+  /// amount: minor units off the order
+  value      BigInt        @default(0)
+  /// free_item: one unit of this product
+  productId  String?       @map("product_id") @db.Uuid
+  status     CatalogStatus @default(active)
+  sortOrder  Int           @default(0) @map("sort_order")
+  createdAt  DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, id])
+  @@map("rewards")
+}
+
+model Referral {
+  id          String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String         @map("tenant_id") @db.Uuid
+  referrerId  String         @map("referrer_id") @db.Uuid
+  refereeId   String         @map("referee_id") @db.Uuid
+  status      ReferralStatus @default(pending)
+  orderId     String?        @map("order_id") @db.Uuid
+  qualifiedAt DateTime?      @map("qualified_at") @db.Timestamptz(3)
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, refereeId])
+  @@index([tenantId, referrerId])
+  @@map("referrals")
+}
+
+/// Saved customer filters (rules JSON), evaluated when opened.
+model CustomerSegment {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  name      String
+  rules     Json
+  createdBy String?  @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([tenantId, name])
+  @@map("customer_segments")
+}
+
+model Promotion {
+  id          String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String         @map("tenant_id") @db.Uuid
+  name        String
+  description String?
+  kind        PromoKind
+  /// percent kinds and buy_x_get_y: 1–100; amount kinds: minor units
+  value       BigInt
+  maxDiscount BigInt?        @map("max_discount")
+  buyQty      Int?           @map("buy_qty")
+  getQty      Int?           @map("get_qty")
+  priority    Int            @default(100)
+  stackable   Boolean        @default(true)
+  productIds  String[]       @default([]) @map("product_ids") @db.Uuid
+  categoryIds String[]       @default([]) @map("category_ids") @db.Uuid
+  minSubtotal BigInt?        @map("min_subtotal")
+  orderTypes  OrderType[]    @default([]) @map("order_types")
+  channels    OrderChannel[] @default([])
+  outletIds   String[]       @default([]) @map("outlet_ids") @db.Uuid
+  daysOfWeek  Int[]          @default([]) @map("days_of_week")
+  timeStart   String?        @map("time_start")
+  timeEnd     String?        @map("time_end")
+  startsOn    DateTime?      @map("starts_on") @db.Date
+  endsOn      DateTime?      @map("ends_on") @db.Date
+  memberOnly  Boolean        @default(false) @map("member_only")
+  tierIds     String[]       @default([]) @map("tier_ids") @db.Uuid
+  voucherOnly Boolean        @default(false) @map("voucher_only")
+  status      PromoStatus    @default(active)
+  createdBy   String?        @map("created_by") @db.Uuid
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  vouchers    Voucher[]
+
+  @@unique([tenantId, id])
+  @@map("promotions")
+}
+
+model Voucher {
+  id               String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String              @map("tenant_id") @db.Uuid
+  promotionId      String              @map("promotion_id") @db.Uuid
+  /// upper case, unique per business
+  code             String
+  /// null: unlimited; the database refuses used_count above it
+  usageLimit       Int?                @map("usage_limit")
+  usedCount        Int                 @default(0) @map("used_count")
+  perCustomerLimit Int?                @map("per_customer_limit")
+  startsOn         DateTime?           @map("starts_on") @db.Date
+  endsOn           DateTime?           @map("ends_on") @db.Date
+  active           Boolean             @default(true)
+  batch            String?
+  createdBy        String?             @map("created_by") @db.Uuid
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  promotion        Promotion           @relation(fields: [tenantId, promotionId], references: [tenantId, id])
+  redemptions      VoucherRedemption[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@index([tenantId, promotionId])
+  @@map("vouchers")
+}
+
+model VoucherRedemption {
+  id         String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String           @map("tenant_id") @db.Uuid
+  voucherId  String           @map("voucher_id") @db.Uuid
+  orderId    String           @map("order_id") @db.Uuid
+  customerId String?          @map("customer_id") @db.Uuid
+  amount     BigInt
+  status     RedemptionStatus @default(applied)
+  releasedAt DateTime?        @map("released_at") @db.Timestamptz(3)
+  createdAt  DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  voucher    Voucher          @relation(fields: [tenantId, voucherId], references: [tenantId, id])
+
+  @@unique([voucherId, orderId])
+  @@index([voucherId, customerId])
+  @@map("voucher_redemptions")
+}
+
+/// What took money off an order: each promotion, the voucher and the reward, with its share per line.
+model OrderPromotion {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  orderId     String   @map("order_id") @db.Uuid
+  /// promotion | reward
+  source      String
+  promotionId String?  @map("promotion_id") @db.Uuid
+  voucherId   String?  @map("voucher_id") @db.Uuid
+  rewardId    String?  @map("reward_id") @db.Uuid
+  name        String
+  amount      BigInt
+  /// discount per order line position: [{position, amount}]
+  lines       Json
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  order       Order    @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([tenantId, promotionId])
+  @@map("order_promotions")
+}
+
+/// Rating of one ordered item by the guest (only for paid orders that were made).
+model ProductReview {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  orderId      String    @map("order_id") @db.Uuid
+  orderItemId  String    @unique @map("order_item_id") @db.Uuid
+  productId    String    @map("product_id") @db.Uuid
+  outletId     String    @map("outlet_id") @db.Uuid
+  customerId   String?   @map("customer_id") @db.Uuid
+  rating       Int
+  comment      String?
+  hiddenAt     DateTime? @map("hidden_at") @db.Timestamptz(3)
+  hiddenBy     String?   @map("hidden_by") @db.Uuid
+  hiddenReason String?   @map("hidden_reason")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([tenantId, productId, createdAt(sort: Desc)])
+  @@index([orderId])
+  @@map("product_reviews")
+}
+
+/// The guest's rating of the whole visit (one per order).
+model OrderFeedback {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  orderId      String    @unique @map("order_id") @db.Uuid
+  outletId     String    @map("outlet_id") @db.Uuid
+  customerId   String?   @map("customer_id") @db.Uuid
+  rating       Int
+  comment      String?
+  hiddenAt     DateTime? @map("hidden_at") @db.Timestamptz(3)
+  hiddenBy     String?   @map("hidden_by") @db.Uuid
+  hiddenReason String?   @map("hidden_reason")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("order_feedback")
+}
+
+// ================================================================ Phase 8: cash drawer
+
+enum CashSessionStatus {
+  open
+  closed
+}
+
+enum CashMovementKind {
+  float_in
+  drop
+  expense
+  no_sale
+}
+
+/// A till's cash drawer from opening float to count. Optional: selling never waits for one.
+model CashSession {
+  id           String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String            @map("tenant_id") @db.Uuid
+  outletId     String            @map("outlet_id") @db.Uuid
+  deviceId     String            @map("device_id") @db.Uuid
+  status       CashSessionStatus @default(open)
+  openingFloat BigInt            @map("opening_float")
+  openedBy     String            @map("opened_by") @db.Uuid
+  openedAt     DateTime          @default(now()) @map("opened_at") @db.Timestamptz(3)
+  expectedCash BigInt?           @map("expected_cash")
+  countedCash  BigInt?           @map("counted_cash")
+  variance     BigInt?
+  closedBy     String?           @map("closed_by") @db.Uuid
+  closedAt     DateTime?         @map("closed_at") @db.Timestamptz(3)
+  closeNote    String?           @map("close_note")
+  journalId    String?           @map("journal_id") @db.Uuid
+  movements    CashMovement[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, outletId, openedAt])
+  @@map("cash_sessions")
+}
+
+/// Cash put into or taken out of the drawer outside a sale, or the drawer opened without a sale.
+model CashMovement {
+  id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId       String           @map("tenant_id") @db.Uuid
+  sessionId      String?          @map("session_id") @db.Uuid
+  outletId       String           @map("outlet_id") @db.Uuid
+  deviceId       String           @map("device_id") @db.Uuid
+  kind           CashMovementKind
+  amount         BigInt
+  reason         String
+  idempotencyKey String           @map("idempotency_key")
+  createdBy      String           @map("created_by") @db.Uuid
+  approvedBy     String?          @map("approved_by") @db.Uuid
+  journalId      String?          @map("journal_id") @db.Uuid
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  session        CashSession?     @relation(fields: [tenantId, sessionId], references: [tenantId, id])
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([sessionId])
+  @@index([tenantId, deviceId, createdAt])
+  @@map("cash_movements")
+}
+
+/// Phase 8d: notification centre (rows written by the scanner, one per dedupe key; see migration 20261217000000)
+model Notification {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  outletId  String?  @map("outlet_id") @db.Uuid
+  kind      String
+  severity  String   @default("info")
+  title     String
+  body      String   @default("")
+  href      String?
+  perm      String
+  dedupeKey String   @map("dedupe_key")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  reads     NotificationRead[]
+
+  @@unique([tenantId, dedupeKey], map: "notifications_dedupe")
+  @@index([tenantId, createdAt(sort: Desc)], map: "notifications_tenant_created_idx")
+  @@map("notifications")
+}
+
+model NotificationRead {
+  tenantId       String       @map("tenant_id") @db.Uuid
+  notificationId String       @map("notification_id") @db.Uuid
+  userId         String       @map("user_id") @db.Uuid
+  readAt         DateTime     @default(now()) @map("read_at") @db.Timestamptz(3)
+  notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+
+  @@id([notificationId, userId])
+  @@index([tenantId, userId], map: "notification_reads_user_idx")
+  @@map("notification_reads")
 }

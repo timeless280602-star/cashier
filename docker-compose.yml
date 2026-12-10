@@ -1,4 +1,4 @@
-# TENANT OS — single-host deployment (Phase 1).
+# TENANT OS — single-host deployment (Phase 1 + 2).
 # Built for a VPS shared with other projects: a dedicated compose project name, no host ports
 # except the web UI bound to 127.0.0.1 (put your existing reverse proxy / TLS in front of it).
 #
@@ -68,6 +68,12 @@ services:
       SESSION_IDLE_HOURS: ${SESSION_IDLE_HOURS:-12}
       SESSION_ABSOLUTE_DAYS: ${SESSION_ABSOLUTE_DAYS:-14}
       DEVICE_SESSION_HOURS: ${DEVICE_SESSION_HOURS:-16}
+      # each business picks its own gateway (Midtrans/Xendit) in the back office; credentials are
+      # encrypted with MFA_ENCRYPTION_KEY. Webhook URLs shown to owners use PUBLIC_URL or WEB_ORIGIN.
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      MEDIA_DIR: /data/media
+    volumes:
+      - media:/data/media
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
@@ -87,3 +93,4 @@ services:
 volumes:
   pgdata:
   redisdata:
+  media:
