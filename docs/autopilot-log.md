@@ -248,9 +248,15 @@ Commit: 4c4ac3c, 74c05d2 (offline), cffcbfc (laci API), 7337b8f (printer + laci 
   saat profil tersimpan berubah.
 - Image web produksi tidak menyalin `public/` (service worker, manifest, ikon) → Dockerfile diperbaiki.
 
-### Ditunda (keputusan rilis, kartu keputusan dikirim ke bara)
-- Pusat notifikasi (pesanan baru, stok, pembelian, refund, sinkron gagal) dan load test. Sementara itu sorotan di
-  Ringkasan sudah menampilkan stok menipis dan transaksi offline yang perlu ditinjau.
+### Pusat notifikasi (bara memilih "Semua fitur lengkap", commit 8754b7e)
+- 9 jenis: pesanan QR menunggu bayar, stok menipis, bahan hampir/sudah kedaluwarsa, PO menunggu persetujuan, tagihan
+  pemasok jatuh tempo/lewat, refund, aktivitas mencurigakan (selisih laci, ≥3 pembatalan oleh satu orang sehari),
+  transaksi offline perlu ditinjau, ringkasan kemarin (muncul jam 07.00 waktu bisnis).
+- Improvisasi: notifikasi tidak dikirim dari tiap fitur, tetapi dari pemindai tiap 60 detik (dan saat lonceng dibuka)
+  yang menulis satu baris per fakta dengan kunci unik, jadi tidak pernah dobel walau ada beberapa replika API (kunci
+  Redis). Siapa yang melihat ditentukan izin role + outlet; tiap orang bisa mematikan jenis tertentu; status dibaca per
+  orang. Notifikasi lebih dari 60 hari dihapus otomatis.
+- Bug: role sistem pemindai belum punya izin baca beberapa tabel sumber → migrasi `20261217000001` (hanya SELECT).
 
 ### Butuh bara / client nanti
 - Coba printer thermal sungguhan (USB di Android/ChromeOS/Linux, Bluetooth BLE, Serial/COM di Windows) dan laci kas.
@@ -267,9 +273,15 @@ Commit: 4c4ac3c, 74c05d2 (offline), cffcbfc (laci API), 7337b8f (printer + laci 
 - Build produksi web + API, seluruh e2e dijalankan di build produksi (termasuk buka ulang kasir saat offline lewat
   service worker).
 - Panduan setup VPS pertama kali: `docs/deploy-vps.md`.
+- Load test `infra/scripts/loadtest.mjs` (membuat bisnis uji sendiri): 12 kasir paralel + 3 pembaca back-office selama
+  60 detik, 10% transaksi sengaja dikirim dua kali. Hasil lokal (4 vCPU, API 1 proses, Postgres + Redis di mesin yang
+  sama): 2.784 penjualan lunas (45,6/detik), 0 error, 0 duplikat pesanan/pembayaran. p95: buat pesanan 343 ms, bayar
+  tunai 149 ms, daftar pesanan 72 ms, notifikasi 62 ms, dashboard 2,2 detik (dashboard menghitung ulang agregat saat
+  data terus bertambah; untuk kafe nyata yang jauh lebih sepi ini wajar, tapi dicatat).
 
 ### Butuh bara
 - Merge PR #1 → #2 → #3 ke `main`, lalu ikuti `docs/deploy-vps.md` (domain, deploy key, reverse proxy, backup).
-- Uji penerimaan (UAT) dengan data dan perangkat pilot; load test di VPS sungguhan bila diperlukan.
+- Uji penerimaan (UAT) dengan data dan perangkat pilot; jalankan `loadtest.mjs` sekali di VPS sungguhan (angka lokal
+  di atas bukan angka VPS).
 - Lupa password belum bisa direset sendiri: butuh penyedia email (SMTP, mis. Brevo/Mailgun/SES) untuk tautan reset.
   Sebelum itu ada, owner sebaiknya menyimpan password di password manager dan mengaktifkan MFA.

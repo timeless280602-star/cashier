@@ -221,6 +221,21 @@ docker compose logs migrate           # bila api tidak mau menyala: migrasi gaga
 | Printer tidak muncul di daftar | Bukan Chrome/Edge, bukan HTTPS, atau driver Windows mengunci printer USB | Pakai Chrome/Edge di HTTPS; di Windows pilih jalur Serial/Bluetooth atau "Dialog cetak browser" |
 | Build gagal "killed" | RAM kurang | Tambah swap (langkah 1) |
 
+### Uji beban (opsional, sekali setelah instal)
+
+Skrip ini membuat bisnis uji sendiri (tidak menyentuh data asli), lalu menjalankan 12 kasir sekaligus selama 60 detik
+dan mengecek tidak ada pesanan/pembayaran ganda. Jalankan sebelum outlet mulai jualan, bukan saat jam ramai.
+
+```bash
+cd ~/tenant-os
+docker run --rm --network host -v "$PWD/infra/scripts:/s:ro" node:22-alpine \
+  node /s/loadtest.mjs --api http://127.0.0.1:3100/api/v1 --origin https://pos.domainanda.com --tills 12 --seconds 60
+```
+
+`--origin` harus sama persis dengan `WEB_ORIGIN`. Hasil akhirnya `RESULT: PASS` bila tidak ada error dan tidak ada
+duplikat; tabel p50/p95 menunjukkan kecepatan tiap jenis permintaan. Bisnis "Load Test …" yang dibuat boleh
+dinonaktifkan dari halaman Platform admin (akun super admin).
+
 ## 10. Daftar cek keamanan
 
 - [ ] Akses hanya lewat HTTPS; firewall hanya membuka 22/80/443.
